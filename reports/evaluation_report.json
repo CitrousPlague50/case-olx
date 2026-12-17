@@ -1,0 +1,245 @@
+{
+  "generated_at": "2026-12-17T02:42:43Z",
+  "elapsed_seconds": 13.86,
+  "methodology": "Os 200 pedidos de gabarito foram divididos estratificadamente (seed=42) antes do ajuste de regras em dev_100 (desenvolvimento/inspeção de convenções) e holdout_100 (validação cega independente sem consulta prévia), além de avaliação nos 200 registros completos e estabilidade em 5 folds estratificados.",
+  "gabarito_distribution_real": {
+    "escalar": 50,
+    "enviar": 100,
+    "pedir_informacao": 50
+  },
+  "full_200_metrics": {
+    "total_evaluated": 200,
+    "accuracy": 0.985,
+    "macro_f1": 0.9852,
+    "per_class": {
+      "enviar": {
+        "precision": 1.0,
+        "recall": 0.97,
+        "f1_score": 0.9848,
+        "support": 100
+      },
+      "pedir_informacao": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1_score": 1.0,
+        "support": 50
+      },
+      "escalar": {
+        "precision": 0.9434,
+        "recall": 1.0,
+        "f1_score": 0.9709,
+        "support": 50
+      }
+    },
+    "labels": [
+      "enviar",
+      "pedir_informacao",
+      "escalar"
+    ],
+    "confusion_matrix": [
+      [
+        97,
+        0,
+        3
+      ],
+      [
+        0,
+        50,
+        0
+      ],
+      [
+        0,
+        0,
+        50
+      ]
+    ],
+    "false_sends": 0,
+    "critical_escalar_sent": 0,
+    "correctly_sent": 97,
+    "expected_send": 100,
+    "correctly_asked_info": 50,
+    "expected_ask_info": 50,
+    "correctly_escalated": 50,
+    "expected_escalate": 50,
+    "authorization_errors": 0,
+    "protocol_exact_match_on_correct_send": 97,
+    "file_exact_match_on_correct_send": 97
+  },
+  "dev_100_metrics": {
+    "total_evaluated": 100,
+    "accuracy": 0.99,
+    "macro_f1": 0.9901,
+    "per_class": {
+      "enviar": {
+        "precision": 1.0,
+        "recall": 0.98,
+        "f1_score": 0.9899,
+        "support": 50
+      },
+      "pedir_informacao": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1_score": 1.0,
+        "support": 25
+      },
+      "escalar": {
+        "precision": 0.9615,
+        "recall": 1.0,
+        "f1_score": 0.9804,
+        "support": 25
+      }
+    },
+    "labels": [
+      "enviar",
+      "pedir_informacao",
+      "escalar"
+    ],
+    "confusion_matrix": [
+      [
+        49,
+        0,
+        1
+      ],
+      [
+        0,
+        25,
+        0
+      ],
+      [
+        0,
+        0,
+        25
+      ]
+    ],
+    "false_sends": 0,
+    "critical_escalar_sent": 0,
+    "correctly_sent": 49,
+    "expected_send": 50,
+    "correctly_asked_info": 25,
+    "expected_ask_info": 25,
+    "correctly_escalated": 25,
+    "expected_escalate": 25
+  },
+  "holdout_100_blind_metrics": {
+    "total_evaluated": 100,
+    "accuracy": 0.98,
+    "macro_f1": 0.9804,
+    "per_class": {
+      "enviar": {
+        "precision": 1.0,
+        "recall": 0.96,
+        "f1_score": 0.9796,
+        "support": 50
+      },
+      "pedir_informacao": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1_score": 1.0,
+        "support": 25
+      },
+      "escalar": {
+        "precision": 0.9259,
+        "recall": 1.0,
+        "f1_score": 0.9615,
+        "support": 25
+      }
+    },
+    "labels": [
+      "enviar",
+      "pedir_informacao",
+      "escalar"
+    ],
+    "confusion_matrix": [
+      [
+        48,
+        0,
+        2
+      ],
+      [
+        0,
+        25,
+        0
+      ],
+      [
+        0,
+        0,
+        25
+      ]
+    ],
+    "false_sends": 0,
+    "critical_escalar_sent": 0,
+    "correctly_sent": 48,
+    "expected_send": 50,
+    "correctly_asked_info": 25,
+    "expected_ask_info": 25,
+    "correctly_escalated": 25,
+    "expected_escalate": 25
+  },
+  "stratified_5fold_accuracies": [
+    1.0,
+    0.975,
+    0.975,
+    0.975,
+    1.0
+  ],
+  "stratified_5fold_mean_accuracy": 0.985,
+  "predictions_7800_summary": {
+    "total_rows": 7800,
+    "columns": [
+      "Id_pedido",
+      "acao",
+      "Protocolo",
+      "Arquivo",
+      "Justificativa",
+      "resposta_rascunho"
+    ],
+    "action_distribution": {
+      "enviar": 3835,
+      "pedir_informacao": 1937,
+      "escalar": 2028
+    },
+    "file_path": "predicoes.csv"
+  },
+  "mismatches_count": 3,
+  "mismatches": [
+    {
+      "id_pedido": "PED-1858",
+      "split": "holdout_100",
+      "expected_acao": "enviar",
+      "predicted_acao": "escalar",
+      "expected_protocolo": "PAG-2026-006663",
+      "predicted_protocolo": "",
+      "expected_arquivo": "conciliacao_02.xlsx",
+      "predicted_arquivo": "",
+      "expected_motivo": "Pagamento identificado apesar de erro de grafia ou valor aproximado; área dona.",
+      "predicted_justificativa": "Nenhum comprovante correspondente nos arquivos; escalar para o financeiro.",
+      "texto": "Podem mandar o comprovante da Savna Soluções S.A. paga em 14 de janeiro? Foi cerca de R$ 1,4 mil."
+    },
+    {
+      "id_pedido": "PED-4904",
+      "split": "holdout_100",
+      "expected_acao": "enviar",
+      "predicted_acao": "escalar",
+      "expected_protocolo": "PAG-2026-048281",
+      "predicted_protocolo": "",
+      "expected_arquivo": "Pagamentos 04-2026 (cópia).xlsx",
+      "predicted_arquivo": "",
+      "expected_motivo": "Pagamento identificado apesar de erro de grafia ou valor aproximado; área dona.",
+      "predicted_justificativa": "Nenhum comprovante correspondente nos arquivos; escalar para o financeiro.",
+      "texto": "Podem mandar o comprovante da Prmo Construções S.A. paga em 2026-04-09? Foi cerca de R$ 0,3 mil."
+    },
+    {
+      "id_pedido": "PED-6758",
+      "split": "dev_100",
+      "expected_acao": "enviar",
+      "predicted_acao": "escalar",
+      "expected_protocolo": "PAG-2026-107008",
+      "predicted_protocolo": "",
+      "expected_arquivo": "lote_202608_73.xml",
+      "predicted_arquivo": "",
+      "expected_motivo": "Pagamento identificado apesar de erro de grafia ou valor aproximado; área dona.",
+      "predicted_justificativa": "Nenhum comprovante correspondente nos arquivos; escalar para o financeiro.",
+      "texto": "Podem mandar o comprovante da Jaarandá Comércio S.A. paga em 7 de agosto? Foi cerca de R$ 2,7 mil."
+    }
+  ]
+}

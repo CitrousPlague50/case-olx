@@ -1,0 +1,57 @@
+# Base de dados do desafio (NUNCA publicar no repositório público)
+base_candidato.zip
+base_candidato/
+*.zip
+*.eml
+
+# Segredos e variáveis de ambiente locais
+.env
+.env.*
+!.env.example
+
+# Banco de dados local, WAL/SHM e camada processada contendo registros
+data/*.db
+data/*.db-shm
+data/*.db-wal
+data/*.db-journal
+data/*.sqlite
+data/*.sqlite3
+data/*.parquet
+data/exports/
+data/uploads/
+!data/.gitkeep
+*.db
+*.db-shm
+*.db-wal
+*.db-journal
+*.sqlite
+*.sqlite3
+
+# Relatórios ou exportações sensíveis temporárias
+exports/
+logs/
+*.log
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.venv/
+venv/
+env/
+.mypy_cache/
+.ruff_cache/
+
+# Frontend / Node
+frontend/node_modules/
+frontend/dist/
+frontend/tsconfig.tsbuildinfo
+node_modules/
+dist/
+
+# Sistema operacional / IDEs
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

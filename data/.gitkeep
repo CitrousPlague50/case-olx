@@ -1,0 +1,2 @@
+# Diretório reservado ao banco SQLite local gerado em execução (data/otto_ai.db).
+# Os arquivos .db / .db-wal são ignorados pelo .gitignore para não publicar dados da base_candidato.

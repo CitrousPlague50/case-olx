@@ -1,0 +1,522 @@
+{
+  "generated_at": "2026-12-17T02:31:02Z",
+  "elapsed_seconds": 33.42,
+  "files_analyzed": {
+    "xml": 100,
+    "txt": 50,
+    "excel": 25,
+    "total_comprovantes_files": 175
+  },
+  "reference_counts": {
+    "cost_centers": 54,
+    "suppliers": 1805,
+    "requesters": 24
+  },
+  "record_counts": {
+    "total_records_encountered": 150009,
+    "normalized_records_persisted": 149941,
+    "valid_usable_records": 146267,
+    "invalid_or_unusable_normalized": 3674,
+    "quarantined_unrecoverable_records": 68,
+    "canonical_unique_payments": 144460,
+    "duplicate_same_via_records": 1341,
+    "superseded_via1_records": 500,
+    "protocols_with_multiple_vias": 500,
+    "xml_broken_files": 10,
+    "xml_recovered_records": 4996,
+    "xml_unrecoverable_records": 4,
+    "txt_recovered_records": 161,
+    "txt_unrecoverable_records": 64,
+    "encoding_cp1252_files": 8,
+    "excel_data_sheets": 49,
+    "excel_aux_sheets_ignored": 9,
+    "excel_shifted_header_sheets": 39,
+    "footer_lines_ignored": 48,
+    "missing_protocol": 886,
+    "missing_cost_center": 2559,
+    "invalid_date": 1770,
+    "out_of_range_date": 455,
+    "invalid_amount": 1931,
+    "unrecognized_supplier": 1348,
+    "supplier_spelling_normalized": 20127
+  },
+  "defects_table": [
+    {
+      "defeito": "Aba auxiliar de apoio ignorada ('aux')",
+      "origem": "EXCEL",
+      "quantidade": 9,
+      "tratamento": "Identificação estrutural de abas auxiliares de de-para sem colunas de pagamento.",
+      "recuperados": 0,
+      "nao_recuperados": 0,
+      "severidade": "baixa"
+    },
+    {
+      "defeito": "Arquivo em codificação CP1252 (convertido para UTF-8)",
+      "origem": "TXT",
+      "quantidade": 8003,
+      "tratamento": "Detecção automática de fallback UTF-8 -> CP1252 e normalização integral para UTF-8.",
+      "recuperados": 8003,
+      "nao_recuperados": 0,
+      "severidade": "baixa"
+    },
+    {
+      "defeito": "CNPJ ausente ou incompleto (recuperado via cadastro)",
+      "origem": "EXCEL",
+      "quantidade": 1071,
+      "tratamento": "Vinculação exata pela razão social normalizada no cadastro de fornecedores.",
+      "recuperados": 1071,
+      "nao_recuperados": 0,
+      "severidade": "media"
+    },
+    {
+      "defeito": "CNPJ ausente ou incompleto (recuperado via cadastro)",
+      "origem": "TXT",
+      "quantidade": 1008,
+      "tratamento": "Vinculação exata pela razão social normalizada no cadastro de fornecedores.",
+      "recuperados": 1008,
+      "nao_recuperados": 0,
+      "severidade": "media"
+    },
+    {
+      "defeito": "CNPJ ausente ou incompleto (recuperado via cadastro)",
+      "origem": "XML",
+      "quantidade": 980,
+      "tratamento": "Vinculação exata pela razão social normalizada no cadastro de fornecedores.",
+      "recuperados": 980,
+      "nao_recuperados": 0,
+      "severidade": "media"
+    },
+    {
+      "defeito": "CNPJ ausente ou inválido sem correspondência",
+      "origem": "EXCEL",
+      "quantidade": 23,
+      "tratamento": "Sinalização de inconsistência cadastral na camada de risco.",
+      "recuperados": 0,
+      "nao_recuperados": 23,
+      "severidade": "alta"
+    },
+    {
+      "defeito": "CNPJ ausente ou inválido sem correspondência",
+      "origem": "TXT",
+      "quantidade": 29,
+      "tratamento": "Sinalização de inconsistência cadastral na camada de risco.",
+      "recuperados": 0,
+      "nao_recuperados": 29,
+      "severidade": "alta"
+    },
+    {
+      "defeito": "CNPJ ausente ou inválido sem correspondência",
+      "origem": "XML",
+      "quantidade": 32,
+      "tratamento": "Sinalização de inconsistência cadastral na camada de risco.",
+      "recuperados": 0,
+      "nao_recuperados": 32,
+      "severidade": "alta"
+    },
+    {
+      "defeito": "Cabeçalho deslocado (linhas de título acima da tabela)",
+      "origem": "EXCEL",
+      "quantidade": 39,
+      "tratamento": "Varredura dinâmica das primeiras 10 linhas e mapeamento semântico das 9 colunas independente da ordem.",
+      "recuperados": 39,
+      "nao_recuperados": 0,
+      "severidade": "baixa"
+    },
+    {
+      "defeito": "Centro de custo ausente (preenchido via fornecedor padrão)",
+      "origem": "EXCEL",
+      "quantidade": 854,
+      "tratamento": "Aplicação determinística da Regra 2 utilizando centro_custo_padrao comprovado no cadastro.",
+      "recuperados": 854,
+      "nao_recuperados": 0,
+      "severidade": "media"
+    },
+    {
+      "defeito": "Centro de custo ausente (preenchido via fornecedor padrão)",
+      "origem": "TXT",
+      "quantidade": 871,
+      "tratamento": "Aplicação determinística da Regra 2 utilizando centro_custo_padrao comprovado no cadastro.",
+      "recuperados": 871,
+      "nao_recuperados": 0,
+      "severidade": "media"
+    },
+    {
+      "defeito": "Centro de custo ausente (preenchido via fornecedor padrão)",
+      "origem": "XML",
+      "quantidade": 794,
+      "tratamento": "Aplicação determinística da Regra 2 utilizando centro_custo_padrao comprovado no cadastro.",
+      "recuperados": 794,
+      "nao_recuperados": 0,
+      "severidade": "media"
+    },
+    {
+      "defeito": "Centro de custo ausente sem fornecedor cadastrado",
+      "origem": "EXCEL",
+      "quantidade": 13,
+      "tratamento": "Mantido nulo; qualquer solicitação associada é escalada ao Financeiro (fail-closed).",
+      "recuperados": 0,
+      "nao_recuperados": 13,
+      "severidade": "alta"
+    },
+    {
+      "defeito": "Centro de custo ausente sem fornecedor cadastrado",
+      "origem": "TXT",
+      "quantidade": 22,
+      "tratamento": "Mantido nulo; qualquer solicitação associada é escalada ao Financeiro (fail-closed).",
+      "recuperados": 0,
+      "nao_recuperados": 22,
+      "severidade": "alta"
+    },
+    {
+      "defeito": "Centro de custo ausente sem fornecedor cadastrado",
+      "origem": "XML",
+      "quantidade": 5,
+      "tratamento": "Mantido nulo; qualquer solicitação associada é escalada ao Financeiro (fail-closed).",
+      "recuperados": 0,
+      "nao_recuperados": 5,
+      "severidade": "alta"
+    },
+    {
+      "defeito": "Centro de custo inexistente (substituído pelo padrão do fornecedor)",
+      "origem": "EXCEL",
+      "quantidade": 470,
+      "tratamento": "Substituição auditada pelo centro_custo_padrao do fornecedor.",
+      "recuperados": 470,
+      "nao_recuperados": 0,
+      "severidade": "media"
+    },
+    {
+      "defeito": "Centro de custo inexistente (substituído pelo padrão do fornecedor)",
+      "origem": "TXT",
+      "quantidade": 482,
+      "tratamento": "Substituição auditada pelo centro_custo_padrao do fornecedor.",
+      "recuperados": 482,
+      "nao_recuperados": 0,
+      "severidade": "media"
+    },
+    {
+      "defeito": "Centro de custo inexistente (substituído pelo padrão do fornecedor)",
+      "origem": "XML",
+      "quantidade": 511,
+      "tratamento": "Substituição auditada pelo centro_custo_padrao do fornecedor.",
+      "recuperados": 511,
+      "nao_recuperados": 0,
+      "severidade": "media"
+    },
+    {
+      "defeito": "Centro de custo inexistente sem fallback",
+      "origem": "EXCEL",
+      "quantidade": 4,
+      "tratamento": "Escalonamento obrigatório ao Financeiro.",
+      "recuperados": 0,
+      "nao_recuperados": 4,
+      "severidade": "alta"
+    },
+    {
+      "defeito": "Centro de custo inexistente sem fallback",
+      "origem": "TXT",
+      "quantidade": 4,
+      "tratamento": "Escalonamento obrigatório ao Financeiro.",
+      "recuperados": 0,
+      "nao_recuperados": 4,
+      "severidade": "alta"
+    },
+    {
+      "defeito": "Centro de custo inexistente sem fallback",
+      "origem": "XML",
+      "quantidade": 8,
+      "tratamento": "Escalonamento obrigatório ao Financeiro.",
+      "recuperados": 0,
+      "nao_recuperados": 8,
+      "severidade": "alta"
+    },
+    {
+      "defeito": "Cópia duplicada da mesma via de pagamento",
+      "origem": "EXCEL",
+      "quantidade": 688,
+      "tratamento": "Deduplicação lógica por protocolo e via (is_duplicate_copy=True), mantendo rastreabilidade de todas as origens.",
+      "recuperados": 688,
+      "nao_recuperados": 0,
+      "severidade": "media"
+    },
+    {
+      "defeito": "Cópia duplicada da mesma via de pagamento",
+      "origem": "TXT",
+      "quantidade": 430,
+      "tratamento": "Deduplicação lógica por protocolo e via (is_duplicate_copy=True), mantendo rastreabilidade de todas as origens.",
+      "recuperados": 430,
+      "nao_recuperados": 0,
+      "severidade": "media"
+    },
+    {
+      "defeito": "Cópia duplicada da mesma via de pagamento",
+      "origem": "XML",
+      "quantidade": 223,
+      "tratamento": "Deduplicação lógica por protocolo e via (is_duplicate_copy=True), mantendo rastreabilidade de todas as origens.",
+      "recuperados": 223,
+      "nao_recuperados": 0,
+      "severidade": "media"
+    },
+    {
+      "defeito": "Data fora do exercício 2026 (ano inconsistente)",
+      "origem": "EXCEL",
+      "quantidade": 132,
+      "tratamento": "Data preservada com flag 'data_fora_periodo_2026' para auditoria e análise de risco.",
+      "recuperados": 0,
+      "nao_recuperados": 132,
+      "severidade": "media"
+    },
+    {
+      "defeito": "Data fora do exercício 2026 (ano inconsistente)",
+      "origem": "TXT",
+      "quantidade": 154,
+      "tratamento": "Data preservada com flag 'data_fora_periodo_2026' para auditoria e análise de risco.",
+      "recuperados": 0,
+      "nao_recuperados": 154,
+      "severidade": "media"
+    },
+    {
+      "defeito": "Data fora do exercício 2026 (ano inconsistente)",
+      "origem": "XML",
+      "quantidade": 169,
+      "tratamento": "Data preservada com flag 'data_fora_periodo_2026' para auditoria e análise de risco.",
+      "recuperados": 0,
+      "nao_recuperados": 169,
+      "severidade": "media"
+    },
+    {
+      "defeito": "Data inválida ou ausente",
+      "origem": "EXCEL",
+      "quantidade": 624,
+      "tratamento": "Marcação de registro como não utilizável para envio automático (fail-closed).",
+      "recuperados": 0,
+      "nao_recuperados": 624,
+      "severidade": "alta"
+    },
+    {
+      "defeito": "Data inválida ou ausente",
+      "origem": "TXT",
+      "quantidade": 552,
+      "tratamento": "Marcação de registro como não utilizável para envio automático (fail-closed).",
+      "recuperados": 0,
+      "nao_recuperados": 552,
+      "severidade": "alta"
+    },
+    {
+      "defeito": "Data inválida ou ausente",
+      "origem": "XML",
+      "quantidade": 594,
+      "tratamento": "Marcação de registro como não utilizável para envio automático (fail-closed).",
+      "recuperados": 0,
+      "nao_recuperados": 594,
+      "severidade": "alta"
+    },
+    {
+      "defeito": "Delimitador ';' ausente entre campos adjacentes",
+      "origem": "TXT",
+      "quantidade": 93,
+      "tratamento": "Separação determinística por fronteira léxica inequívoca (data/valor, valor/razão social, razão social/CNPJ).",
+      "recuperados": 93,
+      "nao_recuperados": 0,
+      "severidade": "media"
+    },
+    {
+      "defeito": "Delimitador '|' duplicado (coluna vazia extra)",
+      "origem": "TXT",
+      "quantidade": 68,
+      "tratamento": "Remoção controlada da coluna vazia adjacente ao delimitador duplicado validando posição do protocolo.",
+      "recuperados": 68,
+      "nao_recuperados": 0,
+      "severidade": "media"
+    },
+    {
+      "defeito": "Divergência de grafia/truncamento em nome de fornecedor",
+      "origem": "EXCEL",
+      "quantidade": 1973,
+      "tratamento": "Vinculação via CNPJ/prefixo de 40 caracteres preservando favorecido_original e fornecedor_canonico.",
+      "recuperados": 1973,
+      "nao_recuperados": 0,
+      "severidade": "baixa"
+    },
+    {
+      "defeito": "Divergência de grafia/truncamento em nome de fornecedor",
+      "origem": "TXT",
+      "quantidade": 16182,
+      "tratamento": "Vinculação via CNPJ/prefixo de 40 caracteres preservando favorecido_original e fornecedor_canonico.",
+      "recuperados": 16182,
+      "nao_recuperados": 0,
+      "severidade": "baixa"
+    },
+    {
+      "defeito": "Divergência de grafia/truncamento em nome de fornecedor",
+      "origem": "XML",
+      "quantidade": 1972,
+      "tratamento": "Vinculação via CNPJ/prefixo de 40 caracteres preservando favorecido_original e fornecedor_canonico.",
+      "recuperados": 1972,
+      "nao_recuperados": 0,
+      "severidade": "baixa"
+    },
+    {
+      "defeito": "Formato de data não convencional normalizado",
+      "origem": "EXCEL",
+      "quantidade": 17,
+      "tratamento": "Conversão determinística para ISO-8601 (YYYY-MM-DD).",
+      "recuperados": 17,
+      "nao_recuperados": 0,
+      "severidade": "baixa"
+    },
+    {
+      "defeito": "Formato de data não convencional normalizado",
+      "origem": "TXT",
+      "quantidade": 12,
+      "tratamento": "Conversão determinística para ISO-8601 (YYYY-MM-DD).",
+      "recuperados": 12,
+      "nao_recuperados": 0,
+      "severidade": "baixa"
+    },
+    {
+      "defeito": "Formato de data não convencional normalizado",
+      "origem": "XML",
+      "quantidade": 9,
+      "tratamento": "Conversão determinística para ISO-8601 (YYYY-MM-DD).",
+      "recuperados": 9,
+      "nao_recuperados": 0,
+      "severidade": "baixa"
+    },
+    {
+      "defeito": "Fornecedor não reconhecido no cadastro mestre",
+      "origem": "EXCEL",
+      "quantidade": 454,
+      "tratamento": "Marcação fornecedor_reconhecido=False e bloqueio de inferência de centro de custo padrão.",
+      "recuperados": 0,
+      "nao_recuperados": 454,
+      "severidade": "alta"
+    },
+    {
+      "defeito": "Fornecedor não reconhecido no cadastro mestre",
+      "origem": "TXT",
+      "quantidade": 451,
+      "tratamento": "Marcação fornecedor_reconhecido=False e bloqueio de inferência de centro de custo padrão.",
+      "recuperados": 0,
+      "nao_recuperados": 451,
+      "severidade": "alta"
+    },
+    {
+      "defeito": "Fornecedor não reconhecido no cadastro mestre",
+      "origem": "XML",
+      "quantidade": 443,
+      "tratamento": "Marcação fornecedor_reconhecido=False e bloqueio de inferência de centro de custo padrão.",
+      "recuperados": 0,
+      "nao_recuperados": 443,
+      "severidade": "alta"
+    },
+    {
+      "defeito": "Linha totalizadora de rodapé ignorada (TOTAL)",
+      "origem": "EXCEL",
+      "quantidade": 32,
+      "tratamento": "Filtro de linhas de somatório/rodapé (TOTAL) para evitar falsos registros inválidos.",
+      "recuperados": 0,
+      "nao_recuperados": 0,
+      "severidade": "baixa"
+    },
+    {
+      "defeito": "Linha totalizadora de rodapé ignorada (TOTAL)",
+      "origem": "TXT",
+      "quantidade": 16,
+      "tratamento": "Filtro de linhas de somatório/rodapé (TOTAL) para evitar falsos registros inválidos.",
+      "recuperados": 0,
+      "nao_recuperados": 0,
+      "severidade": "baixa"
+    },
+    {
+      "defeito": "Múltiplas vias do mesmo pagamento (1ª e 2ª via)",
+      "origem": "MULTI-ORIGEM",
+      "quantidade": 500,
+      "tratamento": "Agrupamento por protocolo e seleção automática da versão mais recente (2ª via) conforme Regra 3.",
+      "recuperados": 500,
+      "nao_recuperados": 0,
+      "severidade": "baixa"
+    },
+    {
+      "defeito": "Protocolo de pagamento ausente",
+      "origem": "EXCEL",
+      "quantidade": 297,
+      "tratamento": "Sinalização em quality_flags; registro mantido para rastreabilidade sem protocolo fabricado.",
+      "recuperados": 0,
+      "nao_recuperados": 297,
+      "severidade": "alta"
+    },
+    {
+      "defeito": "Protocolo de pagamento ausente",
+      "origem": "TXT",
+      "quantidade": 278,
+      "tratamento": "Sinalização em quality_flags; registro mantido para rastreabilidade sem protocolo fabricado.",
+      "recuperados": 0,
+      "nao_recuperados": 278,
+      "severidade": "alta"
+    },
+    {
+      "defeito": "Protocolo de pagamento ausente",
+      "origem": "XML",
+      "quantidade": 311,
+      "tratamento": "Sinalização em quality_flags; registro mantido para rastreabilidade sem protocolo fabricado.",
+      "recuperados": 0,
+      "nao_recuperados": 311,
+      "severidade": "alta"
+    },
+    {
+      "defeito": "Protocolo inválido",
+      "origem": "TXT",
+      "quantidade": 9,
+      "tratamento": "Sinalização de protocolo inválido sem geração artificial de código.",
+      "recuperados": 0,
+      "nao_recuperados": 9,
+      "severidade": "alta"
+    },
+    {
+      "defeito": "Registro CNAB largura fixa truncado (< 103 caracteres)",
+      "origem": "TXT",
+      "quantidade": 64,
+      "tratamento": "Segregação em quarentena (quarantine_records) sem fabricar protocolo, forma ou via ausentes.",
+      "recuperados": 0,
+      "nao_recuperados": 64,
+      "severidade": "alta"
+    },
+    {
+      "defeito": "Valor monetário inválido, zerado ou negativo",
+      "origem": "EXCEL",
+      "quantidade": 644,
+      "tratamento": "Marcação como não utilizável (is_usable=False) impedindo associação financeira insegura.",
+      "recuperados": 0,
+      "nao_recuperados": 644,
+      "severidade": "alta"
+    },
+    {
+      "defeito": "Valor monetário inválido, zerado ou negativo",
+      "origem": "TXT",
+      "quantidade": 667,
+      "tratamento": "Marcação como não utilizável (is_usable=False) impedindo associação financeira insegura.",
+      "recuperados": 0,
+      "nao_recuperados": 667,
+      "severidade": "alta"
+    },
+    {
+      "defeito": "Valor monetário inválido, zerado ou negativo",
+      "origem": "XML",
+      "quantidade": 620,
+      "tratamento": "Marcação como não utilizável (is_usable=False) impedindo associação financeira insegura.",
+      "recuperados": 0,
+      "nao_recuperados": 620,
+      "severidade": "alta"
+    },
+    {
+      "defeito": "XML com erro estrutural (tags abertas, '&' literal ou truncamento EOF)",
+      "origem": "XML",
+      "quantidade": 5000,
+      "tratamento": "Recuperação controlada bloco a bloco (<pagamento>/<Registro>), escape de '&' literal, fechamento de tags folha e quarentena de blocos truncados sem inventar dados.",
+      "recuperados": 4996,
+      "nao_recuperados": 4,
+      "severidade": "alta"
+    }
+  ]
+}

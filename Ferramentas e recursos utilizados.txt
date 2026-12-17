@@ -1,0 +1,27 @@
+Ferramentas e recursos utilizados
+
+O desenvolvimento do projeto OTTO AI contou com o apoio das seguintes ferramentas:
+
+1. ChatGPT — Planejamento e estruturação
+
+Utilizado como ferramenta de apoio para:
+
+Análise e interpretação das regras e requisitos do desafio.
+
+Estruturação da solução e definição das funcionalidades.
+
+Elaboração e refinamento dos prompts utilizados no desenvolvimento.
+
+Organização dos requisitos técnicos e funcionais do projeto.
+
+2. Google Antigravity (Gemini 4 Neon Medium) — Desenvolvimento da solução
+
+Utilizado como ambiente de desenvolvimento assistido por inteligência artificial para:
+
+Criação da plataforma OTTO AI.
+
+Desenvolvimento da interface e das funcionalidades.
+
+Implementação da estrutura do projeto.
+
+Apoio na construção e organização do código-fonte.
