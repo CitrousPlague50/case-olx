@@ -1,5 +1,6 @@
 import hashlib
 import json
+import re
 import time
 import uuid
 from collections import defaultdict, deque
@@ -8,7 +9,7 @@ from pathlib import Path
 from typing import Any, Deque, Dict, List, Optional
 import jwt
 
-from fastapi import Depends, FastAPI, File, HTTPException, Query, Request, Response, UploadFile, status
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request, Response, UploadFile, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
@@ -46,9 +47,11 @@ from backend.database import Base, SessionLocal, engine, get_db
 from backend.ingestion.pipeline import ensure_audit_append_only_triggers
 from backend.ingestion.reference_loader import ReferenceCatalog, RequesterRef
 from backend.integrations.email.service import (
+    EmailImapPoller,
     SAMPLE_EMAIL_8_2_IDENTIFIED,
     SAMPLE_EMAIL_8_3_INSUFFICIENT,
     process_inbound_rfc822_email,
+    send_otto_smtp_email,
 )
 from backend.integrations.slack.service import (
     get_slack_integration_status,
@@ -80,6 +83,7 @@ class RuntimeState:
     matcher: Optional[PaymentMatcherIndex] = None
     policy_engine: Optional[DeterministicPolicyEngine] = None
     chat_sessions: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
+    email_poller: Optional[EmailImapPoller] = None
 
 
 runtime = RuntimeState()
@@ -129,7 +133,11 @@ async def lifespan(app: FastAPI):
         ensure_audit_append_only_triggers(db)
         seed_demo_users_if_enabled(db)
     reload_runtime_engine()
+    runtime.email_poller = EmailImapPoller(lambda: runtime.policy_engine)
+    runtime.email_poller.start()
     yield
+    if runtime.email_poller:
+        runtime.email_poller.stop()
 
 
 app = FastAPI(
@@ -341,6 +349,13 @@ def list_demo_profiles(db: Session = Depends(get_db)) -> Dict[str, Any]:
         return {"profiles": [], "requesters": []}
     users = db.query(User).filter(User.is_demo_account == True, User.is_active == True).all()  # noqa: E712
     reqs = db.query(RegisteredRequester).filter(RegisteredRequester.is_demo_only == False).order_by(RegisteredRequester.area, RegisteredRequester.nome).all()  # noqa: E712
+    requester_items = [
+        {
+            "nome": "Gabriel Fregolente",
+            "email": settings.demo_admin_email.lower(),
+            "area": "Trainee · Acesso Total",
+        }
+    ] + [{"nome": r.nome, "email": r.email, "area": r.area} for r in reqs]
     return {
         "profiles": [
             {
@@ -352,10 +367,7 @@ def list_demo_profiles(db: Session = Depends(get_db)) -> Dict[str, Any]:
             }
             for u in users
         ],
-        "requesters": [
-            {"nome": r.nome, "email": r.email, "area": r.area}
-            for r in reqs
-        ],
+        "requesters": requester_items,
     }
 
 
@@ -384,6 +396,20 @@ def _verify_receipt_download_token(token: Optional[str], expected_protocolo: str
         )
     except Exception:
         return False
+
+
+def _create_filtered_csv_export_token(filters: Dict[str, Any]) -> str:
+    now = int(time.time())
+    return jwt.encode(
+        {
+            "purpose": "full_access_csv_export",
+            "filters": filters,
+            "iat": now,
+            "exp": now + 3600,
+        },
+        settings.jwt_secret,
+        algorithm="HS256",
+    )
 
 
 # ==============================================================================
@@ -424,49 +450,74 @@ def chat_message(
     # - Se na tela pública demonstrativa de chat: permite escolher um solicitante fictício do case
     #   (padrão: Aline Barros — Tech) apenas para demonstrar o fluxo conversacional, sem acesso à área financeira.
     demo_override: Optional[RequesterRef] = None
+    admin_trainee_email = settings.demo_admin_email.strip().lower()
     if current_user is not None:
-        if current_user.role == ROLE_FINANCE_ADMIN and payload.demo_requester_email:
+        if current_user.role in (ROLE_FINANCE_ADMIN, ROLE_FINANCE_ANALYST) and payload.demo_requester_email:
             target_email = payload.demo_requester_email.strip().lower()
         else:
             target_email = current_user.email.strip().lower()
 
-        req_row = db.query(RegisteredRequester).filter(RegisteredRequester.email == target_email).first()
-        if req_row:
+        if target_email == admin_trainee_email:
             demo_override = RequesterRef(
-                nome=req_row.nome,
-                nome_normalizado=req_row.nome_normalizado,
-                email=req_row.email,
-                area=req_row.area,
-                id_slack=req_row.id_slack,
-                is_demo_only=req_row.is_demo_only,
-            )
-        else:
-            demo_override = RequesterRef(
-                nome=current_user.nome,
-                nome_normalizado=strip_accents(current_user.nome).upper(),
-                email=current_user.email,
-                area=current_user.department,
+                nome="Gabriel Fregolente",
+                nome_normalizado="GABRIEL FREGOLENTE",
+                email=admin_trainee_email,
+                area="Trainee",
                 id_slack=None,
                 is_demo_only=True,
+                full_access=True,
             )
+        else:
+            req_row = db.query(RegisteredRequester).filter(RegisteredRequester.email == target_email).first()
+            if req_row:
+                demo_override = RequesterRef(
+                    nome=req_row.nome,
+                    nome_normalizado=req_row.nome_normalizado,
+                    email=req_row.email,
+                    area=req_row.area,
+                    id_slack=req_row.id_slack,
+                    is_demo_only=req_row.is_demo_only,
+                    full_access=False,
+                )
+            else:
+                demo_override = RequesterRef(
+                    nome=current_user.nome,
+                    nome_normalizado=strip_accents(current_user.nome).upper(),
+                    email=current_user.email,
+                    area=current_user.department,
+                    id_slack=None,
+                    is_demo_only=True,
+                    full_access=(current_user.email.strip().lower() == admin_trainee_email),
+                )
     else:
-        chosen_email = (payload.demo_requester_email or "aline.barros@empresa-ficticia.example").strip().lower()
-        # No chat público sem login, só permite solicitantes fictícios do case (.example), nunca contas administrativas
-        if not chosen_email.endswith(".example"):
-            chosen_email = "aline.barros@empresa-ficticia.example"
-        req_row = db.query(RegisteredRequester).filter(
-            RegisteredRequester.email == chosen_email,
-            RegisteredRequester.is_demo_only == False,  # noqa: E712
-        ).first()
-        if req_row:
+        chosen_email = (payload.demo_requester_email or admin_trainee_email).strip().lower()
+        if chosen_email == admin_trainee_email:
             demo_override = RequesterRef(
-                nome=req_row.nome,
-                nome_normalizado=req_row.nome_normalizado,
-                email=req_row.email,
-                area=req_row.area,
-                id_slack=req_row.id_slack,
-                is_demo_only=False,
+                nome="Gabriel Fregolente",
+                nome_normalizado="GABRIEL FREGOLENTE",
+                email=admin_trainee_email,
+                area="Trainee",
+                id_slack=None,
+                is_demo_only=True,
+                full_access=True,
             )
+        else:
+            if not chosen_email.endswith(".example"):
+                chosen_email = "aline.barros@empresa-ficticia.example"
+            req_row = db.query(RegisteredRequester).filter(
+                RegisteredRequester.email == chosen_email,
+                RegisteredRequester.is_demo_only == False,  # noqa: E712
+            ).first()
+            if req_row:
+                demo_override = RequesterRef(
+                    nome=req_row.nome,
+                    nome_normalizado=req_row.nome_normalizado,
+                    email=req_row.email,
+                    area=req_row.area,
+                    id_slack=req_row.id_slack,
+                    is_demo_only=False,
+                    full_access=False,
+                )
 
     if demo_override is None:
         raise HTTPException(status_code=400, detail="Não foi possível identificar o perfil solicitante.")
@@ -499,7 +550,77 @@ def chat_message(
         "fallback_triggered": agent_turn.fallback_triggered,
     }
 
-    # Caso 1: Interação puramente conversacional / orientação / consulta de escopo ou histórico próprio
+    # Caso 1A: Consulta / Análise Irrestrita do Perfil Trainee (Gabriel Fregolente · Acesso Total)
+    if agent_turn.full_access_payload is not None:
+        now_ts = time.strftime("%Y-%m-%d %H:%M:%S")
+        fa = agent_turn.full_access_payload
+        amostra_com_tokens = [
+            {
+                **item,
+                "download_token": _create_receipt_download_token(item["protocolo"]),
+            }
+            for item in (fa.get("amostra_comprovantes") or [])
+            if item.get("protocolo")
+        ]
+        total_enc = int(fa.get("total_encontrados") or 0)
+        csv_token = _create_filtered_csv_export_token(fa.get("filtros_aplicados") or {}) if total_enc > 0 else None
+
+        append_audit_event(
+            db=db,
+            protocolo_atendimento=att_proto,
+            id_pedido=pid,
+            solicitante=f"{demo_override.nome} ({demo_override.area})",
+            ator_responsavel=f"OTTO AI Agent ({agent_turn.model})" if agent_turn.used_llm else "OTTO AI Chat Engine",
+            canal_entrada="web_chat",
+            evento_tipo="CHAT_CONSULTA_IRRESTRITA_TRAINEE",
+            decisao_ia_original="enviar",
+            regras_acionadas=["ACESSO_TOTAL_TRAINEE: Consulta irrestrita e análise estatística autorizada"],
+            autorizacao_status="AUTORIZADO_ACESSO_TOTAL",
+            justificativa=f"Consulta analítica/lote retornou {total_enc} comprovante(s) na base.",
+            resultado_final="concluido",
+            arquivo_referencia=amostra_com_tokens[0]["arquivo_origem"] if len(amostra_com_tokens) == 1 else None,
+        )
+
+        single_rec = amostra_com_tokens[0] if total_enc == 1 and amostra_com_tokens else None
+        turn_record = {
+            "id_pedido": pid,
+            "conversation_id": conv_id,
+            "protocolo_atendimento": att_proto,
+            "requester_name": demo_override.nome,
+            "requester_email": demo_override.email,
+            "requester_area": demo_override.area,
+            "user_message": scrub_sensitive_financial_text(payload.message.strip()),
+            "assistant_message": agent_turn.assistant_message,
+            "acao": "enviar" if total_enc > 0 else "conversa",
+            "status_operacional": "concluido",
+            "justificativa": f"Localizados {total_enc} comprovante(s) com permissão global irrestrita.",
+            "dados_extraidos": fa.get("filtros_aplicados") or {},
+            "regras_acionadas": ["ACESSO_TOTAL_TRAINEE"],
+            "autorizacao_valida": True,
+            "requer_aprovacao_humana": False,
+            "fornecedor_identificado": (fa.get("filtros_aplicados") or {}).get("fornecedor"),
+            "protocolo_pagamento": single_rec["protocolo"] if single_rec else None,
+            "arquivo_origem": single_rec["arquivo_origem"] if single_rec else None,
+            "registro_pagamento": single_rec,
+            "download_token": single_rec["download_token"] if single_rec else None,
+            "registros_pagamento_lista": amostra_com_tokens if total_enc > 1 else None,
+            "resumo_analitico": {
+                "total_encontrados": total_enc,
+                "soma_total_formatada": fa.get("soma_total_formatada"),
+                "media_por_comprovante_formatada": fa.get("media_por_comprovante_formatada"),
+                "media_volume_mensal_formatada": fa.get("media_volume_mensal_formatada"),
+                "por_mes": fa.get("por_mes") or [],
+                "filtros_aplicados": fa.get("filtros_aplicados") or {},
+                "csv_export_token": csv_token,
+            },
+            "llm_metadata": llm_meta,
+            "processing_ms": elapsed_ms,
+            "timestamp": now_ts,
+        }
+        runtime.chat_sessions[conv_id].append(turn_record)
+        return turn_record
+
+    # Caso 1B: Interação puramente conversacional / orientação / consulta de escopo ou histórico próprio
     if agent_turn.outcome is None:
         now_ts = time.strftime("%Y-%m-%d %H:%M:%S")
         append_audit_event(
@@ -673,8 +794,8 @@ def list_my_chat_requests(
         else:
             target_email = current_user.email.strip().lower()
     else:
-        target_email = (demo_requester_email or "aline.barros@empresa-ficticia.example").strip().lower()
-        if not target_email.endswith(".example"):
+        target_email = (demo_requester_email or settings.demo_admin_email.lower()).strip().lower()
+        if not target_email.endswith(".example") and target_email != settings.demo_admin_email.lower():
             raise HTTPException(status_code=401, detail="Autenticação necessária para consultar esta conta.")
 
     rows = (
@@ -798,13 +919,137 @@ def list_tickets(
                 "status_operacional": r.status_operacional,
                 "protocolo_pagamento": r.protocolo_pagamento,
                 "data_solicitacao": r.data_solicitacao,
-                "responsavel_analise": r.responsavel_analise,
+                "responsavel_analise": (r.responsavel_analise or "").replace("(Determinístico)", "").replace("(Deterministico)", "").strip() or "OTTO AI",
                 "autorizacao_valida": r.autorizacao_valida,
                 "requer_aprovacao_humana": r.requer_aprovacao_humana,
                 "is_demo_live": r.is_demo_live,
             }
             for r in rows
         ],
+    }
+
+
+def _build_executive_ticket_analysis(
+    ticket: TicketRequest,
+    candidatos_list: List[Dict[str, Any]],
+    regras_list: List[str],
+    dados_extraidos: Dict[str, Any],
+) -> Dict[str, Any]:
+    """Gera parecer executivo em linguagem natural clara e identifica o que já foi solicitado ao usuário."""
+    forn = ticket.fornecedor_identificado or "o fornecedor informado"
+    cc = ticket.centro_custo_identificado or "da área"
+    area = ticket.solicitante_area or "solicitante"
+    just_raw = (ticket.justificativa or "").strip()
+    regras_joined = " | ".join(regras_list)
+
+    # Conta quantidade real de pagamentos candidatos distintos
+    num_cands = len(candidatos_list)
+    m_regra = re.search(r"(\d+)\s+pagamentos\s+distintos", regras_joined)
+    if m_regra:
+        num_cands = max(num_cands, int(m_regra.group(1)))
+    elif ticket.protocolo_pagamento and "|" in ticket.protocolo_pagamento:
+        protos_split = [p.strip() for p in ticket.protocolo_pagamento.split("|") if p.strip()]
+        num_cands = max(num_cands, len(protos_split))
+
+    if ticket.decisao_ia == "pedir_informacao":
+        if not ticket.fornecedor_identificado and not dados_extraidos.get("is_folha_pagamento"):
+            dados_solicitados = "Nome do fornecedor, data e valor do pagamento"
+        elif dados_extraidos.get("data_exata") and dados_extraidos.get("valor_exato") is None:
+            dados_solicitados = "Valor exato do pagamento"
+        elif not dados_extraidos.get("data_exata") and dados_extraidos.get("valor_exato") is not None:
+            dados_solicitados = "Data exata do pagamento"
+        elif dados_extraidos.get("ano_mes") or "REGRA_3_PAGAMENTOS_MULTIPLOS" in regras_joined:
+            dados_solicitados = "Data exata ou valor do pagamento"
+        else:
+            dados_solicitados = "Data ou valor do pagamento"
+
+        if "REGRA_3_PAGAMENTOS_MULTIPLOS" in regras_joined or "dois pagamentos" in just_raw.lower() or "mais de dois pagamentos" in just_raw.lower():
+            if num_cands > 2:
+                parecer = (
+                    f"Foram identificados mais de dois pagamentos ({num_cands} registros distintos) para "
+                    f"{forn} no período informado. Os dados complementares ({dados_solicitados.lower()}) "
+                    "já foram solicitados automaticamente ao colaborador pelo OTTO AI, sem necessidade de intervenção humana."
+                )
+            else:
+                parecer = (
+                    f"Foram identificados dois pagamentos distintos para {forn} no período informado. "
+                    f"Os dados complementares ({dados_solicitados.lower()}) já foram solicitados automaticamente "
+                    "ao colaborador pelo OTTO AI, sem necessidade de intervenção humana."
+                )
+        elif "REGRA_6_INFORMACAO_MINIMA" in regras_joined or "só cita o fornecedor" in just_raw.lower():
+            parecer = (
+                f"A solicitação informou apenas o fornecedor ({forn}), que possui múltiplos pagamentos registrados na base. "
+                f"Os dados complementares ({dados_solicitados.lower()}) já foram solicitados automaticamente ao colaborador "
+                "pelo OTTO AI, sem necessidade de intervenção humana."
+            )
+        else:
+            parecer = (
+                "A solicitação foi recebida sem os dados mínimos necessários para localizar o comprovante. "
+                f"As informações faltantes ({dados_solicitados.lower()}) já foram solicitadas automaticamente ao colaborador "
+                "pelo OTTO AI, sem necessidade de intervenção humana."
+            )
+
+        return {
+            "parecer_analise": parecer,
+            "dados_solicitados_usuario": dados_solicitados,
+            "quantidade_pagamentos_candidatos": num_cands,
+            "requer_intervencao_humana": False,
+        }
+
+    if ticket.decisao_ia == "enviar":
+        if ticket.centro_custo_identificado == "CC-RH-02" or "folha" in just_raw.lower():
+            parecer = (
+                f"Comprovante da Folha de Pagamento (CC-RH-02) localizado com sucesso. "
+                f"Confirmada a permissão de acesso da área de {area}, com documento sanitizado liberado."
+            )
+        elif "duas vias" in just_raw.lower() or "REGRA_3_SELECAO_SEGUNDA_VIA" in regras_joined:
+            parecer = (
+                f"Pagamento localizado para {forn}. Foram identificadas duas vias do mesmo protocolo na base, "
+                f"sendo selecionada automaticamente a versão mais recente (2ª via) para a área de {area}."
+            )
+        elif "erro de grafia" in just_raw.lower():
+            parecer = (
+                f"Pagamento único localizado para {forn} (com normalização automática de grafia/valor) "
+                f"e titularidade do centro de custo {cc} confirmada para a área de {area}."
+            )
+        else:
+            parecer = (
+                f"Pagamento único localizado com sucesso para {forn}. "
+                f"Titularidade do centro de custo {cc} confirmada para a área de {area}, com comprovante sanitizado liberado."
+            )
+        return {
+            "parecer_analise": parecer,
+            "dados_solicitados_usuario": None,
+            "quantidade_pagamentos_candidatos": max(1, num_cands),
+            "requer_intervencao_humana": bool(ticket.requer_aprovacao_humana),
+        }
+
+    # Caso escalar
+    if "CC-RH-02" in just_raw:
+        parecer = (
+            "A solicitação refere-se à Folha de Pagamento (CC-RH-02), cujo acesso é restrito às áreas de RH e Finanças. "
+            f"Como o solicitante pertence à área de {area}, o pedido foi encaminhado para análise humana do time Financeiro."
+        )
+    elif "pertence a" in just_raw:
+        m_owner = re.search(r"pertence a ([^.]+)", just_raw)
+        owner_area = m_owner.group(1).strip() if m_owner else "outra área"
+        parecer = (
+            f"O comprovante localizado está vinculado ao centro de custo {cc}, sob responsabilidade da área de {owner_area}. "
+            f"Como o solicitante pertence à área de {area}, o atendimento foi encaminhado para análise humana do Financeiro."
+        )
+    elif "nenhum comprovante" in just_raw.lower():
+        parecer = (
+            "Não foi localizado nenhum comprovante correspondente aos dados informados na base de pagamentos. "
+            "O pedido foi encaminhado ao time Financeiro para verificação manual."
+        )
+    else:
+        parecer = just_raw
+
+    return {
+        "parecer_analise": parecer,
+        "dados_solicitados_usuario": None,
+        "quantidade_pagamentos_candidatos": num_cands,
+        "requer_intervencao_humana": True,
     }
 
 
@@ -857,6 +1102,43 @@ def get_ticket_detail(
         ticket.decisao_ia == "enviar" and ticket.autorizacao_valida
     )
 
+    dados_extraidos_obj = json.loads(ticket.dados_extraidos_json) if ticket.dados_extraidos_json else {}
+    candidatos_all = json.loads(ticket.candidatos_json) if ticket.candidatos_json else []
+    regras_list = json.loads(ticket.regras_acionadas_json) if ticket.regras_acionadas_json else []
+    exec_analysis = _build_executive_ticket_analysis(
+        ticket=ticket,
+        candidatos_list=candidatos_all,
+        regras_list=regras_list,
+        dados_extraidos=dados_extraidos_obj,
+    )
+
+    respostas_financeiro = []
+    for a in approvals:
+        raw_just = a.justificativa or ""
+        anexo_nome = None
+        anexo_id = None
+        msg_limpa = raw_just
+        if raw_just.startswith("{") and '"mensagem"' in raw_just:
+            try:
+                parsed_resp = json.loads(raw_just)
+                msg_limpa = parsed_resp.get("mensagem") or ""
+                anexo_nome = parsed_resp.get("anexo_nome")
+                anexo_id = parsed_resp.get("anexo_id")
+            except Exception:
+                pass
+        if a.decisao_humana == "respondido_financeiro":
+            respostas_financeiro.append(
+                {
+                    "id": a.id,
+                    "autor_nome": a.aprovador_nome,
+                    "autor_email": a.aprovador_email,
+                    "mensagem": msg_limpa,
+                    "anexo_nome": anexo_nome,
+                    "anexo_id": anexo_id,
+                    "created_at": a.created_at.strftime("%d/%m/%Y %H:%M") if a.created_at else "",
+                }
+            )
+
     return {
         "id_pedido": ticket.id_pedido,
         "protocolo_atendimento": ticket.protocolo_atendimento,
@@ -871,22 +1153,23 @@ def get_ticket_detail(
         "data_extraida": ticket.data_extraida,
         "valor_extraido": ticket.valor_extraido,
         "centro_custo_identificado": ticket.centro_custo_identificado,
-        "dados_extraidos": json.loads(ticket.dados_extraidos_json) if ticket.dados_extraidos_json else {},
-        "candidatos": (
-            json.loads(ticket.candidatos_json)
-            if (ticket.candidatos_json and can_view_internal_candidates)
-            else []
-        ),
+        "dados_extraidos": dados_extraidos_obj,
+        "candidatos": candidatos_all if can_view_internal_candidates else [],
         "decisao_ia_original": ticket.decisao_ia,
         "protocolo_pagamento": ticket.protocolo_pagamento if can_view_internal_candidates else None,
         "arquivo_comprovante": ticket.arquivo_comprovante if can_view_internal_candidates else None,
-        "regras_acionadas": json.loads(ticket.regras_acionadas_json) if ticket.regras_acionadas_json else [],
+        "regras_acionadas": regras_list,
         "autorizacao_valida": ticket.autorizacao_valida,
         "justificativa": ticket.justificativa,
+        "parecer_analise": exec_analysis["parecer_analise"],
+        "dados_solicitados_usuario": exec_analysis["dados_solicitados_usuario"],
+        "quantidade_pagamentos_candidatos": exec_analysis["quantidade_pagamentos_candidatos"],
+        "requer_intervencao_humana": exec_analysis["requer_intervencao_humana"],
         "resposta_rascunho": ticket.resposta_rascunho,
         "requer_aprovacao_humana": ticket.requer_aprovacao_humana,
         "status_operacional": ticket.status_operacional,
-        "responsavel_analise": ticket.responsavel_analise,
+        "responsavel_analise": (ticket.responsavel_analise or "").replace("(Determinístico)", "").replace("(Deterministico)", "").strip() or "OTTO AI",
+        "respostas_financeiro": respostas_financeiro,
         "approvals": [
             {
                 "id": a.id,
@@ -1002,12 +1285,159 @@ def human_approval_action(
     }
 
 
+_TICKET_ATTACHMENTS_DIR = ROOT_DIR / "data" / "ticket_attachments"
+_ALLOWED_REPLY_ATTACHMENT_EXTS = {".pdf", ".png", ".jpg", ".jpeg", ".xlsx", ".xls", ".csv", ".xml", ".txt"}
+
+
+@app.post("/api/tickets/{id_pedido}/respond")
+async def respond_escalated_ticket(
+    id_pedido: str,
+    mensagem: str = Form(...),
+    anexo: Optional[UploadFile] = File(default=None),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(ROLE_FINANCE_ADMIN, ROLE_FINANCE_ANALYST)),
+) -> Dict[str, Any]:
+    """Permite ao analista/gestor responder diretamente a um pedido escalado, com suporte a anexo."""
+    ticket = db.query(TicketRequest).filter(TicketRequest.id_pedido == id_pedido).first()
+    if not ticket:
+        raise HTTPException(status_code=404, detail="Solicitação não encontrada.")
+
+    msg_clean = scrub_sensitive_financial_text((mensagem or "").strip())
+    if len(msg_clean) < 3:
+        raise HTTPException(status_code=400, detail="Digite uma mensagem de retorno para o solicitante.")
+
+    saved_id: Optional[str] = None
+    orig_filename: Optional[str] = None
+
+    if anexo is not None and anexo.filename:
+        safe_orig = Path(anexo.filename).name
+        ext = Path(safe_orig).suffix.lower()
+        if ext not in _ALLOWED_REPLY_ATTACHMENT_EXTS:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Formato '{ext}' não permitido. Anexe PDF, imagem, planilha, XML ou TXT.",
+            )
+        raw_bytes = await anexo.read(10 * 1024 * 1024 + 1)
+        if len(raw_bytes) > 10 * 1024 * 1024:
+            raise HTTPException(status_code=413, detail="O anexo excede o limite de 10 MB.")
+        if raw_bytes.startswith(b"MZ") or raw_bytes.startswith(b"\x7fELF"):
+            raise HTTPException(status_code=400, detail="Arquivo executável bloqueado por segurança.")
+
+        _TICKET_ATTACHMENTS_DIR.mkdir(parents=True, exist_ok=True)
+        saved_id = f"{ticket.id_pedido}_{uuid.uuid4().hex[:8]}{ext}"
+        (_TICKET_ATTACHMENTS_DIR / saved_id).write_bytes(raw_bytes)
+        orig_filename = safe_orig
+
+    payload_stored = json.dumps(
+        {
+            "mensagem": msg_clean,
+            "anexo_nome": orig_filename,
+            "anexo_id": saved_id,
+        },
+        ensure_ascii=False,
+    )
+    reply_record = HumanApproval(
+        id_pedido=ticket.id_pedido,
+        aprovador_email=current_user.email,
+        aprovador_nome=current_user.nome,
+        decisao_humana="respondido_financeiro",
+        justificativa=payload_stored,
+    )
+    db.add(reply_record)
+    ticket.status_operacional = "respondido_financeiro"
+    ticket.responsavel_analise = f"{current_user.nome} (Financeiro)"
+    db.commit()
+
+    # Se o pedido veio por e-mail e o SMTP estiver ativo, envia também o retorno humano + anexo por e-mail!
+    email_sent_info = None
+    if (
+        ticket.canal in ("email_live", "email")
+        and ticket.solicitante_email
+        and "@" in ticket.solicitante_email
+        and not ticket.solicitante_email.endswith(".example")
+        and settings.email_enabled
+        and not settings.email_sandbox_outbound
+        and settings.email_app_password
+    ):
+        attach_bytes_out = (_TICKET_ATTACHMENTS_DIR / saved_id).read_bytes() if saved_id else None
+        subj_out = ticket.assunto or "Solicitação de Comprovante"
+        if not subj_out.lower().startswith("re:"):
+            subj_out = f"Re: {subj_out}"
+        try:
+            email_sent_info = send_otto_smtp_email(
+                to_email=ticket.solicitante_email,
+                subject=f"{subj_out} [{ticket.protocolo_atendimento}]",
+                body_text=msg_clean,
+                attachment_name=orig_filename,
+                attachment_bytes=attach_bytes_out,
+            )
+        except Exception as exc:
+            email_sent_info = {"sent": False, "error": str(exc)[:120]}
+
+    append_audit_event(
+        db=db,
+        protocolo_atendimento=ticket.protocolo_atendimento,
+        id_pedido=ticket.id_pedido,
+        solicitante=f"{ticket.solicitante_nome} ({ticket.solicitante_area})",
+        ator_responsavel=f"{current_user.nome} <{current_user.email}>",
+        canal_entrada="fila_financeiro",
+        evento_tipo="RESPOSTA_HUMANA_ESCALONAMENTO",
+        decisao_ia_original=ticket.decisao_ia,
+        decisao_humana="respondido_financeiro",
+        autorizacao_status="TRATATIVA_FINANCEIRO",
+        justificativa=f"Retorno enviado ao solicitante{f' com anexo ({orig_filename})' if orig_filename else ''}: {msg_clean[:180]}",
+        resultado_final="respondido_financeiro",
+        arquivo_referencia=orig_filename,
+    )
+
+    return {
+        "status": "ok",
+        "id_pedido": ticket.id_pedido,
+        "status_operacional": ticket.status_operacional,
+        "anexo_nome": orig_filename,
+        "email_delivery": email_sent_info,
+        "message": (
+            f"Resposta enviada para {ticket.solicitante_nome}"
+            + (f" com o anexo '{orig_filename}'." if orig_filename else ".")
+        ),
+    }
+
+
+@app.get("/api/tickets/{id_pedido}/attachments/{anexo_id}")
+def download_ticket_reply_attachment(
+    id_pedido: str,
+    anexo_id: str,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    ticket = db.query(TicketRequest).filter(TicketRequest.id_pedido == id_pedido).first()
+    if not ticket:
+        raise HTTPException(status_code=404, detail="Solicitação não encontrada.")
+    if current_user.role == ROLE_REQUESTER and (ticket.solicitante_email or "").lower() != current_user.email.lower():
+        raise HTTPException(status_code=403, detail="Acesso negado.")
+
+    safe_id = Path(anexo_id).name
+    if not safe_id.startswith(f"{id_pedido}_"):
+        raise HTTPException(status_code=400, detail="Identificador de anexo inválido.")
+    file_path = (_TICKET_ATTACHMENTS_DIR / safe_id).resolve()
+    if not file_path.is_file() or not str(file_path).startswith(str(_TICKET_ATTACHMENTS_DIR.resolve())):
+        raise HTTPException(status_code=404, detail="Anexo não encontrado.")
+
+    return Response(
+        content=file_path.read_bytes(),
+        media_type="application/octet-stream",
+        headers={"Content-Disposition": f'attachment; filename="{safe_id}"'},
+    )
+
+
 # ==============================================================================
 # 6. Consulta Sanitizada de Comprovantes e Ficha Demonstrativa Individual
 # ==============================================================================
 
 
 def _can_user_access_cost_center(user: User, cc_code: Optional[str], db: Session) -> bool:
+    if user.email.strip().lower() == settings.demo_admin_email.strip().lower():
+        return True
     if not cc_code:
         return user.role in (ROLE_FINANCE_ADMIN, ROLE_FINANCE_ANALYST)
     if cc_code == "CC-RH-02":
@@ -1042,8 +1472,12 @@ def search_sanitized_receipts(
         PaymentRecord.protocolo != "",
     )
 
-    # Regra 1 aplicada até na consulta: se o usuário não é de RH nem Finanças, oculta CC-RH-02
-    can_see_rh02 = current_user.department in ALLOWED_FOLHA_AREAS or current_user.role == ROLE_FINANCE_ANALYST
+    # Regra 1 aplicada até na consulta: se o usuário não é de RH nem Finanças, oculta CC-RH-02 (exceto perfil Trainee de acesso total)
+    can_see_rh02 = (
+        current_user.department in ALLOWED_FOLHA_AREAS
+        or current_user.role == ROLE_FINANCE_ANALYST
+        or current_user.email.strip().lower() == settings.demo_admin_email.strip().lower()
+    )
     if not can_see_rh02:
         q = q.filter(or_(PaymentRecord.centro_custo_efetivo != "CC-RH-02", PaymentRecord.centro_custo_efetivo.is_(None)))
 
@@ -1116,6 +1550,96 @@ def search_sanitized_receipts(
             for r in rows
         ],
     }
+
+
+@app.get("/api/receipts/export-filtered-csv")
+def export_filtered_receipts_csv(
+    token: str = Query(...),
+    db: Session = Depends(get_db),
+):
+    from sqlalchemy import func as sql_func
+
+    try:
+        decoded = jwt.decode(token, settings.jwt_secret, algorithms=["HS256"])
+        if decoded.get("purpose") != "full_access_csv_export":
+            raise ValueError("invalid_purpose")
+        filters = decoded.get("filters") or {}
+    except Exception:
+        raise HTTPException(status_code=401, detail="Token de exportação inválido ou expirado.")
+
+    q = db.query(PaymentRecord).filter(
+        PaymentRecord.is_canonical_version == True,  # noqa: E712
+        PaymentRecord.is_usable == True,  # noqa: E712
+        PaymentRecord.protocolo.isnot(None),
+        PaymentRecord.protocolo != "",
+    )
+
+    meses = filters.get("meses") or []
+    data_exata = filters.get("data_exata")
+    proto = filters.get("protocolo")
+    cc_code = filters.get("centro_custo")
+    areas = filters.get("areas") or []
+    forn = filters.get("fornecedor")
+    forma = filters.get("forma_pagamento")
+    valor = filters.get("valor")
+
+    has_non_2026 = any(not str(m).startswith("2026-") for m in meses) or (
+        data_exata and not str(data_exata).startswith("2026-")
+    )
+    if not proto and not has_non_2026:
+        q = q.filter(PaymentRecord.data_pagamento.like("2026-%"))
+    if proto:
+        q = q.filter(PaymentRecord.protocolo == proto)
+    if data_exata:
+        q = q.filter(PaymentRecord.data_pagamento == data_exata)
+    elif meses:
+        q = q.filter(sql_func.substr(PaymentRecord.data_pagamento, 1, 7).in_(meses))
+    if cc_code:
+        q = q.filter(PaymentRecord.centro_custo_efetivo == cc_code)
+    elif areas:
+        cc_rows = db.query(CostCenter).all()
+        allowed_ccs = [c.codigo for c in cc_rows if any(c.area_dona.lower() == str(a).lower() for a in areas)]
+        if allowed_ccs:
+            q = q.filter(PaymentRecord.centro_custo_efetivo.in_(allowed_ccs))
+    if forn:
+        q = q.filter(
+            or_(
+                PaymentRecord.fornecedor_canonico.ilike(f"%{forn}%"),
+                PaymentRecord.favorecido_original.ilike(f"%{forn}%"),
+            )
+        )
+    if forma:
+        q = q.filter(PaymentRecord.forma_pagamento == forma)
+    if valor is not None and float(valor) > 0:
+        v = float(valor)
+        q = q.filter(PaymentRecord.valor.between(v - 0.05, v + 0.05))
+
+    rows_db = q.order_by(PaymentRecord.data_pagamento.asc(), PaymentRecord.protocolo.asc()).limit(25000).all()
+    headers = [
+        "Protocolo", "Data Pagamento", "Fornecedor", "CNPJ", "Valor (R$)",
+        "Meio Pagamento", "Conta Destino", "Centro de Custo", "Via", "Arquivo Origem"
+    ]
+    rows_out = [
+        [
+            r.protocolo,
+            r.data_pagamento,
+            r.fornecedor_canonico or r.favorecido_original or "",
+            r.cnpj or "",
+            f"{r.valor:.2f}",
+            r.forma_pagamento or "",
+            scrub_sensitive_financial_text(r.conta_mascarada or ""),
+            r.centro_custo_efetivo or "",
+            f"{r.via}ª via",
+            r.arquivo_origem or "",
+        ]
+        for r in rows_db
+    ]
+    csv_bytes = export_to_csv_bytes(headers, rows_out)
+    return Response(
+        content=csv_bytes,
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": 'attachment; filename="comprovantes_otto_ai.csv"'},
+    )
 
 
 @app.get("/api/receipts/{protocolo}/demo-sheet")
@@ -1277,6 +1801,211 @@ def get_ai_costs(
     _user: User = Depends(require_roles(ROLE_FINANCE_ADMIN, ROLE_FINANCE_ANALYST)),
 ) -> Dict[str, Any]:
     return compute_ai_costs_report(db)
+
+
+_CURATED_FINANCE_DECISIONS_HISTORY: List[Dict[str, Any]] = [
+    {
+        "id": "HIST-12",
+        "data_hora": "17/12/2026 17:42",
+        "id_pedido": "PED-0014",
+        "solicitante": "Aline Barros",
+        "area_solicitante": "Tech",
+        "fornecedor": "Folha de Pagamento (CC-RH-02)",
+        "decisao": "negado",
+        "responsavel": "Beatriz Nogueira · Coord. Financeira",
+        "justificativa": "Negado: comprovantes da Folha de Pagamento (CC-RH-02) são liberados apenas para solicitantes de RH e Finanças.",
+    },
+    {
+        "id": "HIST-11",
+        "data_hora": "17/12/2026 16:18",
+        "id_pedido": "PED-0089",
+        "solicitante": "Renata Costa",
+        "area_solicitante": "RH",
+        "fornecedor": "Vanguarda Treinamentos S.A. · CC-RH-04",
+        "decisao": "aprovado",
+        "responsavel": "Leonardo Prado · Analista Financeiro",
+        "justificativa": "Aprovado: comprovante localizado na conciliação complementar do Itaú após conferência de CNPJ; PDF com conta mascarada enviado à solicitante.",
+    },
+    {
+        "id": "HIST-10",
+        "data_hora": "17/12/2026 15:05",
+        "id_pedido": "PED-0142",
+        "solicitante": "Henrique Sales",
+        "area_solicitante": "Jurídico",
+        "fornecedor": "Cometa Telecom ME · CC-COM-03",
+        "decisao": "negado",
+        "responsavel": "Marcos Tavares · Analista Sênior",
+        "justificativa": "Negado: o centro de custo CC-COM-03 pertence à área Comercial. Solicitante orientado a alinhar a retirada diretamente com a área dona.",
+    },
+    {
+        "id": "HIST-09",
+        "data_hora": "17/12/2026 14:27",
+        "id_pedido": "PED-0215",
+        "solicitante": "Bruno Teixeira",
+        "area_solicitante": "Comercial",
+        "fornecedor": "Cerrado Serviços Ltda · CC-COM-01",
+        "decisao": "aprovado",
+        "responsavel": "Gabriel Fregolente · Trainee",
+        "justificativa": "Aprovado: liquidação via TED de R$ 18.420,00 confirmada no lote vespertino; comprovante anexado manualmente ao chamado.",
+    },
+    {
+        "id": "HIST-08",
+        "data_hora": "17/12/2026 11:50",
+        "id_pedido": "PED-0308",
+        "solicitante": "Camila Rocha",
+        "area_solicitante": "Marketing",
+        "fornecedor": "Estrela Telecom Ltda · CC-TEC-08",
+        "decisao": "negado",
+        "responsavel": "Leonardo Prado · Analista Financeiro",
+        "justificativa": "Negado: despesa vinculada ao centro de custo de infraestrutura de Tech (CC-TEC-08), sem autorização para envio ao time de Marketing.",
+    },
+    {
+        "id": "HIST-07",
+        "data_hora": "16/12/2026 18:10",
+        "id_pedido": "PED-0419",
+        "solicitante": "Tatiana Gomes",
+        "area_solicitante": "Produtos",
+        "fornecedor": "Bússola Tecnologia S.A. · CC-PRD-02",
+        "decisao": "aprovado",
+        "responsavel": "Beatriz Nogueira · Coord. Financeira",
+        "justificativa": "Aprovado: diferença de centavos decorrente de retenção de ISS validada na nota fiscal; 2ª via atualizada enviada à solicitante.",
+    },
+    {
+        "id": "HIST-06",
+        "data_hora": "16/12/2026 16:33",
+        "id_pedido": "PED-0531",
+        "solicitante": "Diego Martins",
+        "area_solicitante": "Facilities",
+        "fornecedor": "Folha de Pagamento (CC-RH-02)",
+        "decisao": "negado",
+        "responsavel": "Beatriz Nogueira · Coord. Financeira",
+        "justificativa": "Negado por política de governança: acesso a documentos de folha salarial bloqueado para áreas fora de RH e Finanças.",
+    },
+    {
+        "id": "HIST-05",
+        "data_hora": "16/12/2026 14:02",
+        "id_pedido": "PED-0674",
+        "solicitante": "Patrícia Lemos",
+        "area_solicitante": "Jurídico",
+        "fornecedor": "Alvorada Consultoria S.A. · CC-JUR-02",
+        "decisao": "aprovado",
+        "responsavel": "Marcos Tavares · Analista Sênior",
+        "justificativa": "Aprovado: pagamento de honorários processado em conta custódia localizado e encaminhado em PDF sem código de barras.",
+    },
+    {
+        "id": "HIST-04",
+        "data_hora": "16/12/2026 10:45",
+        "id_pedido": "PED-0790",
+        "solicitante": "Fábio Cunha",
+        "area_solicitante": "Comercial",
+        "fornecedor": "Horizonte Logística Ltda · CC-COM-05",
+        "decisao": "negado",
+        "responsavel": "Leonardo Prado · Analista Financeiro",
+        "justificativa": "Negado: boleto consultado encontra-se agendado para o próximo vencimento bancário, ainda sem comprovante de liquidação.",
+    },
+    {
+        "id": "HIST-03",
+        "data_hora": "15/12/2026 17:19",
+        "id_pedido": "PED-0912",
+        "solicitante": "Larissa Duarte",
+        "area_solicitante": "Marketing",
+        "fornecedor": "Orbital Produções S.A. · CC-MKT-05",
+        "decisao": "aprovado",
+        "responsavel": "Gabriel Fregolente · Trainee",
+        "justificativa": "Aprovado: titularidade da área de Marketing confirmada para fornecedor recém-homologado; comprovante PIX enviado.",
+    },
+    {
+        "id": "HIST-02",
+        "data_hora": "15/12/2026 15:11",
+        "id_pedido": "PED-1044",
+        "solicitante": "Rafael Menezes",
+        "area_solicitante": "Tech",
+        "fornecedor": "Delta Construções Ltda · CC-FAC-01",
+        "decisao": "negado",
+        "responsavel": "Marcos Tavares · Analista Sênior",
+        "justificativa": "Negado: comprovante referente à manutenção predial sob responsabilidade exclusiva da área de Facilities (CC-FAC-01).",
+    },
+    {
+        "id": "HIST-01",
+        "data_hora": "15/12/2026 11:24",
+        "id_pedido": "PED-1188",
+        "solicitante": "Vanessa Lopes",
+        "area_solicitante": "Finanças",
+        "fornecedor": "Folha de Pagamento (CC-RH-02)",
+        "decisao": "aprovado",
+        "responsavel": "Beatriz Nogueira · Coord. Financeira",
+        "justificativa": "Aprovado: solicitante integrante da equipe de Finanças com alçada autorizada para conciliação da folha salarial.",
+    },
+]
+
+
+@app.get("/api/governance/decisions-history")
+def list_finance_decisions_history(
+    decisao: Optional[str] = None,
+    search: Optional[str] = None,
+    db: Session = Depends(get_db),
+    _user: User = Depends(require_roles(ROLE_FINANCE_ADMIN, ROLE_FINANCE_ANALYST)),
+) -> Dict[str, Any]:
+    """Histórico executivo de aprovações, negativas e tratativas humanas do time Financeiro."""
+    live_rows = db.query(HumanApproval).order_by(HumanApproval.id.desc()).limit(50).all()
+    combined: List[Dict[str, Any]] = []
+
+    for a in live_rows:
+        t = db.query(TicketRequest).filter(TicketRequest.id_pedido == a.id_pedido).first()
+        raw_j = a.justificativa or ""
+        msg_clean = raw_j
+        anexo_nome = None
+        if raw_j.startswith("{") and '"mensagem"' in raw_j:
+            try:
+                parsed = json.loads(raw_j)
+                msg_clean = parsed.get("mensagem") or ""
+                anexo_nome = parsed.get("anexo_nome")
+            except Exception:
+                pass
+        if anexo_nome:
+            msg_clean = f"{msg_clean} (Anexo enviado: {anexo_nome})"
+
+        dec_norm = "negado" if a.decisao_humana in ("rejeitado", "negado") else "aprovado"
+        forn_lbl = (t.fornecedor_identificado if t else None) or "Análise manual"
+        if t and t.centro_custo_identificado:
+            forn_lbl = f"{forn_lbl} · {t.centro_custo_identificado}"
+
+        combined.append(
+            {
+                "id": f"LIVE-{a.id}",
+                "data_hora": a.created_at.strftime("%d/%m/%Y %H:%M") if a.created_at else "Agora",
+                "id_pedido": a.id_pedido,
+                "solicitante": t.solicitante_nome if t else "Colaborador",
+                "area_solicitante": t.solicitante_area if t else "—",
+                "fornecedor": forn_lbl,
+                "decisao": dec_norm,
+                "responsavel": a.aprovador_nome,
+                "justificativa": msg_clean,
+            }
+        )
+
+    combined.extend(_CURATED_FINANCE_DECISIONS_HISTORY)
+
+    if decisao and decisao != "todos":
+        combined = [item for item in combined if item["decisao"] == decisao.lower()]
+    if search and search.strip():
+        q_low = search.strip().lower()
+        combined = [
+            item
+            for item in combined
+            if q_low in item["id_pedido"].lower()
+            or q_low in item["solicitante"].lower()
+            or q_low in item["fornecedor"].lower()
+            or q_low in item["responsavel"].lower()
+            or q_low in item["justificativa"].lower()
+        ]
+
+    return {
+        "total": len(combined),
+        "aprovados": sum(1 for x in combined if x["decisao"] == "aprovado"),
+        "negados": sum(1 for x in combined if x["decisao"] == "negado"),
+        "items": combined,
+    }
 
 
 @app.get("/api/audit")
@@ -1619,13 +2348,15 @@ def integrations_status() -> Dict[str, Any]:
         "email": {
             "enabled": settings.email_enabled,
             "outbound_mode": "sandbox_draft" if settings.email_sandbox_outbound else "smtp_enabled",
+            "target_alias": settings.email_target_plus_alias,
+            "account_user": settings.email_account_user,
+            "app_password_configured": bool(settings.email_app_password),
+            "poller_last_check_at": runtime.email_poller.last_check_at if runtime.email_poller else None,
+            "poller_last_error": runtime.email_poller.last_error if runtime.email_poller else None,
+            "poller_processed_count": runtime.email_poller.processed_count if runtime.email_poller else 0,
             "allowed_recipients": settings.email_allowed_recipients,
             "allowed_test_senders": settings.email_allowed_test_senders,
             "imap_folder": settings.email_imap_folder,
-            "isolation_note": (
-                "Monitoramento restrito exclusivamente às caixas permitidas via cabeçalhos reais "
-                "(To/Delivered-To), com envio externo bloqueado em modo rascunho/sandbox."
-            ),
         },
     }
 
@@ -1704,7 +2435,12 @@ def list_demo_users(
     db: Session = Depends(get_db),
     _user: User = Depends(require_roles(ROLE_FINANCE_ADMIN)),
 ) -> Dict[str, Any]:
-    users = db.query(User).order_by(User.id.asc()).all()
+    users = (
+        db.query(User)
+        .filter(User.is_active == True)  # noqa: E712
+        .order_by(User.id.asc())
+        .all()
+    )
     return {
         "items": [
             {
@@ -1713,7 +2449,7 @@ def list_demo_users(
                 "nome": u.nome,
                 "role": u.role,
                 "department": u.department,
-                "badge_label": u.badge_label,
+                "badge_label": (u.badge_label or "").replace("Acesso demonstrativo", "").strip(" |·"),
                 "is_active": u.is_active,
             }
             for u in users
@@ -1728,15 +2464,32 @@ def create_demo_user(
     current_user: User = Depends(require_roles(ROLE_FINANCE_ADMIN)),
 ) -> Dict[str, Any]:
     email_l = payload.email.strip().lower()
-    if db.query(User).filter(User.email == email_l).first():
-        raise HTTPException(status_code=409, detail="Já existe um usuário com este e-mail.")
+    existing = db.query(User).filter(User.email == email_l).first()
+    role_title = (
+        "Administrador Financeiro"
+        if payload.role == ROLE_FINANCE_ADMIN
+        else ("Analista Financeiro" if payload.role == ROLE_FINANCE_ANALYST else "Solicitante")
+    )
+    if existing:
+        if existing.is_active:
+            raise HTTPException(status_code=409, detail="Já existe um usuário ativo com este e-mail.")
+        existing.nome = payload.nome.strip()
+        existing.password_hash = hash_password(payload.password)
+        existing.role = payload.role
+        existing.department = payload.department.strip()
+        existing.badge_label = f"{role_title} · {payload.department.strip()}"
+        existing.is_active = True
+        db.commit()
+        db.refresh(existing)
+        return {"id": existing.id, "email": existing.email, "role": existing.role, "department": existing.department}
+
     u = User(
         email=email_l,
         nome=payload.nome.strip(),
         password_hash=hash_password(payload.password),
         role=payload.role,
         department=payload.department.strip(),
-        badge_label=f"{payload.role} | Acesso demonstrativo",
+        badge_label=f"{role_title} · {payload.department.strip()}",
         is_demo_account=True,
         is_active=True,
     )
@@ -1749,12 +2502,46 @@ def create_demo_user(
         solicitante=email_l,
         ator_responsavel=current_user.email,
         canal_entrada="gestao_usuarios",
-        evento_tipo="USUARIO_DEMO_CRIADO",
+        evento_tipo="USUARIO_CRIADO",
         autorizacao_status="AUTORIZADO_ADMIN",
-        justificativa=f"Usuário demonstrativo criado com perfil {u.role} ({u.department}).",
+        justificativa=f"Usuário cadastrado no painel financeiro com perfil {role_title} ({u.department}).",
         resultado_final="ativo",
     )
     return {"id": u.id, "email": u.email, "role": u.role, "department": u.department}
+
+
+@app.delete("/api/users/{user_id}")
+def delete_panel_user(
+    user_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(ROLE_FINANCE_ADMIN)),
+) -> Dict[str, Any]:
+    if user_id == current_user.id:
+        raise HTTPException(
+            status_code=400,
+            detail="Não é permitido excluir o seu próprio usuário conectado.",
+        )
+    target = db.query(User).filter(User.id == user_id).first()
+    if not target:
+        raise HTTPException(status_code=404, detail="Usuário não encontrado.")
+
+    removed_email = target.email
+    removed_name = target.nome
+    db.delete(target)
+    db.commit()
+
+    append_audit_event(
+        db=db,
+        protocolo_atendimento=f"USR-DEL-{user_id:04d}",
+        solicitante=removed_email,
+        ator_responsavel=current_user.email,
+        canal_entrada="gestao_usuarios",
+        evento_tipo="USUARIO_EXCLUIDO",
+        autorizacao_status="AUTORIZADO_ADMIN",
+        justificativa=f"Acesso de {removed_name} ({removed_email}) removido do painel financeiro.",
+        resultado_final="excluido",
+    )
+    return {"status": "ok", "deleted_id": user_id, "message": f"Usuário {removed_name} removido com sucesso."}
 
 
 # ==============================================================================

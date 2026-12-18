@@ -8,7 +8,7 @@ import {
   ShieldAlert,
   FileSpreadsheet,
 } from 'lucide-react';
-import { AuthUser } from '../lib/api';
+import { AuthUser, formatRoleLabel } from '../lib/api';
 import { ExecutiveDashboardTab } from '../components/admin/ExecutiveDashboardTab';
 import { OperationalQueueTab } from '../components/admin/OperationalQueueTab';
 import { ReceiptsLookupTab } from '../components/admin/ReceiptsLookupTab';
@@ -34,10 +34,13 @@ export const AdminWorkspace: React.FC<AdminWorkspaceProps> = ({ user }) => {
     { id: 'dashboard', label: 'Dashboard Executivo', icon: BarChart3, roles: ['finance_admin', 'finance_analyst'] },
     { id: 'fila', label: 'Fila & Aprovação', icon: Inbox, roles: ['finance_admin', 'finance_analyst'] },
     { id: 'comprovantes', label: 'Consulta Comprovantes', icon: FileSearch, roles: ['finance_admin', 'finance_analyst'] },
-    { id: 'riscos', label: 'Riscos, Qualidade & Avaliação', icon: ShieldAlert, roles: ['finance_admin', 'finance_analyst'] },
+    { id: 'riscos', label: 'Central de Riscos Operacionais', icon: ShieldAlert, roles: ['finance_admin', 'finance_analyst'] },
     { id: 'sla', label: 'SLA, Impacto & Custos IA', icon: Gauge, roles: ['finance_admin', 'finance_analyst'] },
     { id: 'relatorios', label: 'Relatórios & Auditoria', icon: FileSpreadsheet, roles: ['finance_admin', 'finance_analyst'] },
   ].filter((t) => t.roles.includes(user.role));
+
+  const displayDepartment =
+    user.email.toLowerCase() === 'gabrielfregolente@olx.com' ? 'Trainee' : user.department;
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-5">
@@ -51,7 +54,7 @@ export const AdminWorkspace: React.FC<AdminWorkspaceProps> = ({ user }) => {
             </span>
           </div>
           <p className="text-xs text-slate-500 mt-0.5">
-            Perfil RBAC ativo: <strong>{user.role}</strong> · Departamento: <strong>{user.department}</strong> · Dados 100% calculados da base real processada
+            Perfil ativo: <strong>{formatRoleLabel(user.role)}</strong> · Departamento: <strong>{displayDepartment}</strong>
           </p>
         </div>
       </div>

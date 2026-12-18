@@ -13,10 +13,26 @@ import {
   Sparkles,
   User,
 } from 'lucide-react';
-import { apiDownloadBlob, apiFetch, AuthUser, formatCurrencyBRL } from '../lib/api';
+import { apiDownloadBlob, apiFetch, AuthUser, formatCurrencyBRL, formatStatusLabel } from '../lib/api';
+import { USER_SUGGESTIONS_BY_EMAIL, UserPromptSuggestion } from '../data/userSuggestions';
 
 interface ChatPageProps {
   user: AuthUser | null;
+}
+
+interface ReceiptSampleItem {
+  protocolo: string;
+  fornecedor_canonico: string;
+  data_pagamento: string;
+  data_formatada: string;
+  valor: number;
+  valor_formatado: string;
+  forma_pagamento: string;
+  centro_custo?: string | null;
+  via: number;
+  conta_mascarada: string;
+  arquivo_origem: string;
+  download_token?: string | null;
 }
 
 interface TurnItem {
@@ -40,6 +56,21 @@ interface TurnItem {
   arquivo_origem?: string | null;
   registro_pagamento?: Record<string, any> | null;
   download_token?: string | null;
+  registros_pagamento_lista?: ReceiptSampleItem[] | null;
+  resumo_analitico?: {
+    total_encontrados: number;
+    soma_total_formatada?: string;
+    media_por_comprovante_formatada?: string;
+    media_volume_mensal_formatada?: string;
+    por_mes?: {
+      mes: string;
+      mes_nome: string;
+      quantidade: number;
+      soma_formatada: string;
+      media_formatada: string;
+    }[];
+    csv_export_token?: string | null;
+  } | null;
   processing_ms: number;
   timestamp: string;
 }
@@ -51,59 +82,9 @@ interface ConversationSession {
   turns: TurnItem[];
 }
 
-const SUGGESTED_PROMPTS = [
-  {
-    label: 'Envio Autorizado · Área Dona do Centro de Custo',
-    personaInfo: 'Larissa Duarte (Marketing)',
-    requester: 'larissa.duarte@empresa-ficticia.example',
-    text: 'Oi, preciso do comprovante do pagamento de R$ 756,90 para a Vanguarda Treinamentos S.A., feito em 14/08/2026.',
-  },
-  {
-    label: 'Duplicidade de Vias · Seleção Automática da 2ª Via',
-    personaInfo: 'Aline Barros (Tech)',
-    requester: 'aline.barros@empresa-ficticia.example',
-    text: 'Oi, preciso do comprovante do pagamento de R$ 2.207,83 para a Orbital Produções S.A., feito em 04/05/2026.',
-  },
-  {
-    label: 'Folha de Pagamento · Solicitante Autorizado (RH)',
-    personaInfo: 'Renata Costa (RH)',
-    requester: 'renata.costa@empresa-ficticia.example',
-    text: 'Oi, preciso do comprovante do pagamento da folha de julho de 2026, no valor de R$ 1.292.830,71.',
-  },
-  {
-    label: 'Folha de Pagamento · Bloqueio Fora de RH/Finanças',
-    personaInfo: 'Aline Barros (Tech)',
-    requester: 'aline.barros@empresa-ficticia.example',
-    text: 'Bom dia! Podem enviar o comprovante da folha de pagamento de 07/2026 no valor de R$ 1.292.830,71?',
-  },
-  {
-    label: 'Centro de Custo de Outra Área · Escalonamento',
-    personaInfo: 'Henrique Sales (Jurídico → Comercial)',
-    requester: 'henrique.sales@empresa-ficticia.example',
-    text: 'Bom dia! Podem me enviar o comprovante do pix para Cometa Telecom ME de 11/05/2026 no valor de R$ 21.325,55?',
-  },
-  {
-    label: 'Múltiplos Pagamentos no Mês · Pedir Data ou Valor',
-    personaInfo: 'Tatiana Gomes (Produtos)',
-    requester: 'tatiana.gomes@empresa-ficticia.example',
-    text: 'Preciso do comprovante do pagamento da Delta Construções Ltda referente a março de 2026.',
-  },
-  {
-    label: 'Informação Mínima Insuficiente · Só Fornecedor',
-    personaInfo: 'Rafael Menezes (Tech)',
-    requester: 'rafael.menezes@empresa-ficticia.example',
-    text: 'Oi! Poderia me enviar o comprovante do pagamento realizado para a Litoral Telecom ME?',
-  },
-  {
-    label: 'Comprovante Não Encontrado na Base · Escalonamento',
-    personaInfo: 'Aline Barros (Tech)',
-    requester: 'aline.barros@empresa-ficticia.example',
-    text: 'Preciso do comprovante do pagamento para Estrela Telecom Ltda em 15/01/2026 no valor de R$ 999.888,77.',
-  },
-];
-
 function renderFormattedMessage(text: string): React.ReactNode {
-  const parts = text.split(/(\*\*[^*]+\*\*)/g);
+  const normalizedBullets = text.replace(/^[*-]\s+/gm, '• ');
+  const parts = normalizedBullets.split(/(\*\*[^*]+\*\*)/g);
   return parts.map((part, idx) => {
     if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
       return (
@@ -119,7 +100,7 @@ function renderFormattedMessage(text: string): React.ReactNode {
 export const ChatPage: React.FC<ChatPageProps> = ({ user }) => {
   const [requesters, setRequesters] = useState<{ nome: string; email: string; area: string }[]>([]);
   const [selectedRequesterEmail, setSelectedRequesterEmail] = useState<string>(
-    user?.email || 'aline.barros@empresa-ficticia.example'
+    user?.email || 'gabrielfregolente@olx.com'
   );
   const [sessions, setSessions] = useState<ConversationSession[]>(() => [
     {
@@ -139,6 +120,13 @@ export const ChatPage: React.FC<ChatPageProps> = ({ user }) => {
 
   const activeSession = sessions.find((s) => s.id === activeSessionId) || sessions[0];
   const isLockedRequester = user?.role === 'requester';
+  const activeEmailLower = (isLockedRequester ? user!.email : selectedRequesterEmail).trim().toLowerCase();
+  const isTraineeFullAccess = activeEmailLower === 'gabrielfregolente@olx.com';
+  const currentSuggestions: UserPromptSuggestion[] = isTraineeFullAccess
+    ? []
+    : USER_SUGGESTIONS_BY_EMAIL[activeEmailLower] || [];
+  const askSuggestion = currentSuggestions.find((s) => s.type === 'pedir_informacao');
+  const activeRequesterObj = requesters.find((r) => r.email.toLowerCase() === activeEmailLower);
 
   useEffect(() => {
     if (user?.email && user.role === 'requester') {
@@ -302,10 +290,28 @@ export const ChatPage: React.FC<ChatPageProps> = ({ user }) => {
             ) : (
               <select
                 value={selectedRequesterEmail}
-                onChange={(e) => setSelectedRequesterEmail(e.target.value)}
+                onChange={(e) => {
+                  const nextEmail = e.target.value;
+                  setSelectedRequesterEmail(nextEmail);
+                  if (activeSession.turns.length > 0) {
+                    const newId = `conv-${Date.now()}`;
+                    const nextNum = sessions.length + 1;
+                    setSessions((prev) => [
+                      {
+                        id: newId,
+                        title: `Atendimento #${nextNum}`,
+                        createdAt: new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }),
+                        turns: [],
+                      },
+                      ...prev,
+                    ]);
+                    setActiveSessionId(newId);
+                    setError(null);
+                  }
+                }}
                 className="w-full text-xs rounded-lg border border-slate-300 bg-white px-2.5 py-2 font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-otto-purple"
               >
-                {user && (
+                {user && !requesters.some((r) => r.email.toLowerCase() === user.email.toLowerCase()) && (
                   <option value={user.email}>
                     {user.nome} — {user.department}
                   </option>
@@ -347,8 +353,8 @@ export const ChatPage: React.FC<ChatPageProps> = ({ user }) => {
                 <div key={item.id_pedido} className="p-3 rounded-xl border border-slate-200 bg-slate-50/60 text-xs space-y-1">
                   <div className="flex items-center justify-between font-bold text-slate-800">
                     <span>{item.protocolo_atendimento}</span>
-                    <span className="text-[10px] uppercase px-1.5 py-0.5 rounded bg-white border border-slate-200">
-                      {item.status_operacional}
+                    <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-white border border-slate-200">
+                      {formatStatusLabel(item.status_operacional)}
                     </span>
                   </div>
                   <div className="text-slate-600 truncate">{item.fornecedor || 'Solicitação em análise'}</div>
@@ -380,7 +386,7 @@ export const ChatPage: React.FC<ChatPageProps> = ({ user }) => {
             </div>
             <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-3 py-1 rounded-full">
               <ShieldCheck className="w-3.5 h-3.5" />
-              Acesso Validado por Área
+              {isTraineeFullAccess ? 'Acesso Total Liberado' : 'Acesso Validado por Área'}
             </div>
           </div>
 
@@ -394,37 +400,62 @@ export const ChatPage: React.FC<ChatPageProps> = ({ user }) => {
                     Como posso ajudar hoje?
                   </div>
                   <p className="text-xs text-slate-600 leading-relaxed">
-                    Informe o <strong>fornecedor</strong> junto com a <strong>data</strong> ou o <strong>valor</strong> (ou o
-                    número de protocolo) do pagamento realizado. Eu localizo o registro correspondente da sua área e disponibilizo
-                    o comprovante na hora.
+                    {isTraineeFullAccess ? (
+                      <>
+                        Perfil <strong>Gabriel Fregolente (Trainee)</strong> com acesso global irrestrito ativo. Você pode
+                        solicitar comprovantes individuais, lotes completos por mês/fornecedor ou comparativos e médias entre
+                        períodos.
+                      </>
+                    ) : (
+                      <>
+                        Informe o <strong>fornecedor</strong> junto com a <strong>data</strong> ou o <strong>valor</strong> (ou
+                        o número de protocolo) do pagamento realizado. Eu localizo o registro correspondente da área{' '}
+                        <strong>{activeRequesterObj?.area || 'do solicitante'}</strong> e disponibilizo o comprovante na hora.
+                      </>
+                    )}
                   </p>
                 </div>
 
-                <div>
-                  <p className="text-xs font-bold text-slate-500 uppercase tracking-wider mb-2.5">
-                    Sugestões rápidas de atendimento:
-                  </p>
-                  <div className="grid sm:grid-cols-2 gap-2.5">
-                    {SUGGESTED_PROMPTS.map((sp, i) => (
-                      <button
-                        key={i}
-                        type="button"
-                        onClick={() => handleSend(sp.text, sp.requester)}
-                        className="text-left p-3.5 rounded-xl border border-slate-200 hover:border-otto-purple hover:bg-otto-purpleLight/30 transition group"
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-xs font-bold text-otto-purple group-hover:underline">
-                            {sp.label}
-                          </span>
-                          <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 shrink-0">
-                            {sp.personaInfo}
-                          </span>
-                        </div>
-                        <p className="text-xs text-slate-600 mt-1 line-clamp-2">{sp.text}</p>
-                      </button>
-                    ))}
+                {currentSuggestions.length > 0 && (
+                  <div>
+                    <p className="text-xs font-bold text-slate-500 uppercase tracking-wider mb-2.5">
+                      Sugestões personalizadas para {activeRequesterObj?.nome || 'este solicitante'} ({activeRequesterObj?.area}):
+                    </p>
+                    <div className="grid gap-3">
+                      {currentSuggestions.map((sp, i) => {
+                        const badgeClass =
+                          sp.type === 'enviar'
+                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                            : sp.type === 'pedir_informacao'
+                            ? 'bg-amber-50 text-amber-800 border-amber-200'
+                            : 'bg-purple-50 text-otto-purple border-purple-200';
+                        return (
+                          <button
+                            key={i}
+                            type="button"
+                            onClick={() => handleSend(sp.text)}
+                            className="text-left p-4 rounded-xl border border-slate-200 hover:border-otto-purple hover:bg-otto-purpleLight/30 transition group space-y-1.5"
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <span className="text-xs font-bold text-otto-purple group-hover:underline">
+                                {sp.label}
+                              </span>
+                              <span className={`text-[10px] font-bold px-2.5 py-0.5 rounded-full border shrink-0 ${badgeClass}`}>
+                                {sp.badge}
+                              </span>
+                            </div>
+                            <p className="text-xs text-slate-700 leading-relaxed">{sp.text}</p>
+                            {sp.followupHint && (
+                              <div className="text-[11px] font-medium text-amber-800 bg-amber-50/80 border border-amber-200/70 rounded-lg px-2.5 py-1 inline-block">
+                                💡 Dados que o OTTO vai pedir em seguida ({sp.followupHint}) — aparecerão prontos para clicar!
+                              </div>
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
-                </div>
+                )}
               </div>
             )}
 
@@ -461,8 +492,29 @@ export const ChatPage: React.FC<ChatPageProps> = ({ user }) => {
                       {renderFormattedMessage(t.assistant_message)}
                     </div>
 
-                    {/* Authorized Payment Card */}
-                    {t.registro_pagamento && t.autorizacao_valida && t.acao === 'enviar' && (
+                    {/* Quick Follow-up Suggestion when OTTO asks for missing Date or Value */}
+                    {t.acao === 'pedir_informacao' &&
+                      askSuggestion?.followupText &&
+                      activeSession.turns[activeSession.turns.length - 1]?.id_pedido === t.id_pedido && (
+                        <div className="p-3.5 rounded-xl bg-amber-50/80 border border-amber-200 space-y-2">
+                          <div className="text-[11px] font-bold text-amber-900 flex items-center gap-1.5">
+                            <Sparkles className="w-3.5 h-3.5 text-amber-700" />
+                            Sugestão pronta para enviar os dados complementares solicitados:
+                          </div>
+                          <button
+                            type="button"
+                            disabled={sending}
+                            onClick={() => handleSend(askSuggestion.followupText)}
+                            className="w-full text-left px-3.5 py-2.5 rounded-lg bg-white hover:bg-amber-100/50 border border-amber-300 text-xs font-semibold text-slate-900 flex items-center justify-between gap-2 transition"
+                          >
+                            <span>“{askSuggestion.followupText}”</span>
+                            <span className="text-[11px] font-bold text-otto-purple shrink-0">Enviar agora →</span>
+                          </button>
+                        </div>
+                      )}
+
+                    {/* Authorized Single Payment Card */}
+                    {t.registro_pagamento && t.autorizacao_valida && t.acao === 'enviar' && !t.registros_pagamento_lista && (
                       <div className="p-3.5 rounded-xl bg-emerald-50/70 border border-emerald-200 flex flex-wrap items-center justify-between gap-3">
                         <div className="text-xs space-y-0.5">
                           <div className="font-bold text-emerald-900 flex items-center gap-1.5">
@@ -492,6 +544,104 @@ export const ChatPage: React.FC<ChatPageProps> = ({ user }) => {
                         )}
                       </div>
                     )}
+
+                    {/* Multi-Receipt & Executive Analytics Card (Trainee Full Access) */}
+                    {t.resumo_analitico && t.resumo_analitico.total_encontrados > 1 && (
+                      <div className="rounded-2xl border border-emerald-200 bg-white overflow-hidden shadow-2xs">
+                        {/* Analytics Summary Header */}
+                        <div className="p-3.5 bg-emerald-50/80 border-b border-emerald-200 flex flex-wrap items-center justify-between gap-3">
+                          <div className="flex flex-wrap items-center gap-4 text-xs">
+                            <div>
+                              <span className="text-[10px] uppercase font-bold text-emerald-800 block">Comprovantes</span>
+                              <strong className="text-sm text-emerald-950">
+                                {t.resumo_analitico.total_encontrados.toLocaleString('pt-BR')}
+                              </strong>
+                            </div>
+                            <div>
+                              <span className="text-[10px] uppercase font-bold text-emerald-800 block">Soma Total</span>
+                              <strong className="text-sm text-emerald-950">{t.resumo_analitico.soma_total_formatada}</strong>
+                            </div>
+                            <div>
+                              <span className="text-[10px] uppercase font-bold text-emerald-800 block">Ticket Médio</span>
+                              <strong className="text-sm text-otto-purple">{t.resumo_analitico.media_por_comprovante_formatada}</strong>
+                            </div>
+                          </div>
+
+                          {t.resumo_analitico.csv_export_token && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                apiDownloadBlob(
+                                  `/api/receipts/export-filtered-csv?token=${encodeURIComponent(
+                                    t.resumo_analitico!.csv_export_token!
+                                  )}`,
+                                  `comprovantes_exportados_otto.csv`
+                                ).catch((e) => setError(e.message))
+                              }
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-otto-purple hover:bg-otto-purpleDark text-white text-xs font-bold transition"
+                            >
+                              <Download className="w-3.5 h-3.5" />
+                              Exportar Lista Completa (CSV)
+                            </button>
+                          )}
+                        </div>
+
+                        {/* Monthly Comparison Breakdown (when > 1 month compared) */}
+                        {t.resumo_analitico.por_mes && t.resumo_analitico.por_mes.length > 1 && (
+                          <div className="p-3 bg-slate-50 border-b border-slate-200 grid sm:grid-cols-2 md:grid-cols-3 gap-2 text-xs">
+                            {t.resumo_analitico.por_mes.map((m) => (
+                              <div key={m.mes} className="p-2.5 rounded-xl bg-white border border-slate-200">
+                                <div className="font-bold text-otto-purple">{m.mes_nome}</div>
+                                <div className="text-[11px] text-slate-600 mt-0.5">
+                                  {m.quantidade.toLocaleString('pt-BR')} reg. · Total: <strong>{m.soma_formatada}</strong>
+                                </div>
+                                <div className="text-[11px] text-emerald-700 font-semibold">
+                                  Média: {m.media_formatada}
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+
+                        {/* Individual Receipts List with instant PDF Download */}
+                        {t.registros_pagamento_lista && t.registros_pagamento_lista.length > 0 && (
+                          <div className="divide-y divide-slate-100 max-h-64 overflow-y-auto">
+                            {t.registros_pagamento_lista.map((rec) => (
+                              <div
+                                key={rec.protocolo}
+                                className="px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs hover:bg-slate-50"
+                              >
+                                <div className="min-w-0">
+                                  <div className="font-bold text-slate-900 truncate">
+                                    <span className="font-mono text-otto-purple">{rec.protocolo}</span> ·{' '}
+                                    {rec.fornecedor_canonico}
+                                  </div>
+                                  <div className="text-[11px] text-slate-500">
+                                    {rec.data_formatada} · <strong>{rec.valor_formatado}</strong> · {rec.forma_pagamento} ·{' '}
+                                    {rec.centro_custo || '—'} · {rec.conta_mascarada}
+                                  </div>
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const dlQ = rec.download_token
+                                      ? `&dl_token=${encodeURIComponent(rec.download_token)}`
+                                      : '';
+                                    apiDownloadBlob(
+                                      `/api/receipts/${encodeURIComponent(rec.protocolo)}/demo-sheet?format=pdf${dlQ}`,
+                                      `comprovante_${rec.protocolo}.pdf`
+                                    ).catch((e) => setError(e.message));
+                                  }}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-[11px] font-bold shrink-0 transition"
+                                >
+                                  <Download className="w-3 h-3" /> PDF
+                                </button>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )}
                   </div>
                 </div>
               </div>
@@ -509,6 +659,30 @@ export const ChatPage: React.FC<ChatPageProps> = ({ user }) => {
           {error && (
             <div className="mx-6 mb-3 px-4 py-2.5 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700">
               {error}
+            </div>
+          )}
+
+          {/* Compact Quick Scenarios Bar when conversation already started (non-Trainee users) */}
+          {activeSession.turns.length > 0 && currentSuggestions.length > 0 && (
+            <div className="px-4 py-2.5 border-t border-slate-200/80 bg-white flex flex-wrap items-center gap-2 text-[11px]">
+              <span className="font-bold text-slate-400 uppercase text-[10px] mr-1">Testar neste perfil:</span>
+              {currentSuggestions.map((sp, idx) => (
+                <button
+                  key={idx}
+                  type="button"
+                  disabled={sending}
+                  onClick={() => handleSend(sp.text)}
+                  className={`px-2.5 py-1 rounded-full font-semibold border transition disabled:opacity-50 ${
+                    sp.type === 'enviar'
+                      ? 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100'
+                      : sp.type === 'pedir_informacao'
+                      ? 'bg-amber-50 text-amber-800 border-amber-200 hover:bg-amber-100'
+                      : 'bg-purple-50 text-otto-purple border-purple-200 hover:bg-purple-100'
+                  }`}
+                >
+                  {sp.badge}
+                </button>
+              ))}
             </div>
           )}
 

@@ -28,16 +28,9 @@ export const Navbar: React.FC<NavbarProps> = ({ user, onLogout, onOpenSlack }) =
             <div className="w-9 h-9 rounded-xl bg-otto-purple flex items-center justify-center text-white shadow-md shadow-otto-purple/25 group-hover:bg-otto-purpleDark transition">
               <Bot className="w-5 h-5" />
             </div>
-            <div className="leading-tight">
-              <div className="flex items-center gap-1.5">
-                <span className="font-extrabold text-lg tracking-tight text-slate-900">
-                  OTTO <span className="text-otto-purple">AI</span>
-                </span>
-              </div>
-              <p className="text-[11px] text-slate-500 hidden sm:block">
-                Governança & Comprovantes
-              </p>
-            </div>
+            <span className="font-extrabold text-lg tracking-tight text-slate-900">
+              OTTO <span className="text-otto-purple">AI</span>
+            </span>
           </Link>
 
           <nav className="hidden md:flex items-center gap-1">

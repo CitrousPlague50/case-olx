@@ -101,7 +101,10 @@ class DeterministicPolicyEngine:
 
         trusted_area = req_ref.area
         trusted_name = req_ref.nome
-        regras.append(f"ETAPA_1_SOLICITANTE_VALIDADO: {trusted_name} ({trusted_area})")
+        is_full_access = bool(getattr(req_ref, "full_access", False))
+        regras.append(
+            f"ETAPA_1_SOLICITANTE_VALIDADO: {trusted_name} ({trusted_area}{' · ACESSO_TOTAL' if is_full_access else ''})"
+        )
 
         # ------------------------------------------------------------------
         # Verificação de entradas com datas ou valores explicitamente inválidos
@@ -143,7 +146,7 @@ class DeterministicPolicyEngine:
         # ------------------------------------------------------------------
         # ETAPA 2: Verificação antecipada da Regra 1 (Documento CC-RH-02 / Folha)
         # ------------------------------------------------------------------
-        if ent.is_folha_pagamento and trusted_area not in ALLOWED_FOLHA_AREAS:
+        if ent.is_folha_pagamento and trusted_area not in ALLOWED_FOLHA_AREAS and not is_full_access:
             regras.append(
                 f"REGRA_1_CC_RH_02_BLOQUEADA: Solicitante de {trusted_area} sem permissão (restrito a RH e Finanças)"
             )
@@ -299,11 +302,21 @@ class DeterministicPolicyEngine:
                 missing_to_ask.append("a forma de pagamento ou o protocolo")
 
             joined_protocols = " | ".join(c.protocolo for c in candidates if c.protocolo)
+            if len(candidates) > 2:
+                just_multi = (
+                    f"Foram identificados mais de dois pagamentos ({len(candidates)} registros distintos) "
+                    "do mesmo fornecedor no período; solicitado automaticamente data exata ou valor."
+                )
+            else:
+                just_multi = (
+                    "Foram identificados dois pagamentos distintos do mesmo fornecedor no período; "
+                    "solicitado automaticamente data exata ou valor."
+                )
             return DecisionOutcome(
                 acao="pedir_informacao",
                 protocolo=joined_protocols,
                 arquivo="",
-                justificativa="Dois pagamentos diferentes do mesmo fornecedor no mês; perguntar data ou valor.",
+                justificativa=just_multi,
                 resposta_rascunho=build_ask_info_response(
                     trusted_name,
                     missing_to_ask,
@@ -331,8 +344,8 @@ class DeterministicPolicyEngine:
         if chosen.centro_custo_herdado and cc_code:
             regras.append(f"REGRA_2_CC_PADRAO_FORNECEDOR: Centro de custo herdado do fornecedor ({cc_code})")
 
-        # Se ainda não houver centro de custo válido -> fail-closed escalar
-        if not cc_code or cc_code not in self.catalog.cost_centers:
+        # Se ainda não houver centro de custo válido -> fail-closed escalar (exceto perfil com acesso total)
+        if (not cc_code or cc_code not in self.catalog.cost_centers) and not is_full_access:
             regras.append("REGRA_2_CC_AUSENTE_OU_INVALIDO: Sem centro de custo comprovado; escalar fail-closed")
             return DecisionOutcome(
                 acao="escalar",
@@ -354,7 +367,11 @@ class DeterministicPolicyEngine:
         # ------------------------------------------------------------------
         # ETAPA 6: Validação determinística de autorização (Regras 1 e 2)
         # ------------------------------------------------------------------
-        if cc_code == "CC-RH-02":
+        if is_full_access:
+            regras.append(
+                f"ACESSO_TOTAL_AUTORIZADO: Perfil {trusted_name} ({trusted_area}) possui permissão global para {cc_code or 'qualquer centro de custo'}"
+            )
+        elif cc_code == "CC-RH-02":
             if trusted_area not in ALLOWED_FOLHA_AREAS:
                 regras.append(
                     f"REGRA_1_CC_RH_02_BLOQUEADA: Solicitante da área {trusted_area} não autorizado para CC-RH-02"
@@ -427,7 +444,9 @@ class DeterministicPolicyEngine:
 
         regras.append("REGRA_4_SANITIZACAO_APLICADA: Conta mascarada (4 dígitos) e código de barras omitido")
 
-        if cc_code == "CC-RH-02":
+        if is_full_access:
+            just = "Pagamento único identificado; perfil Trainee com permissão global liberada para todas as áreas."
+        elif cc_code == "CC-RH-02":
             just = "Folha: solicitante é de RH ou Finanças, áreas autorizadas."
         elif chosen.has_multiple_vias or chosen.via == 2:
             just = "Há duas vias do mesmo pagamento; vale a mais recente (2ª via)."

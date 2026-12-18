@@ -82,12 +82,12 @@ def build_escalate_response(requester_name: str, reason_type: str = "geral") -> 
         msg = (
             f"Olá, {first_name}!\n"
             f"Por política de governança e controle de acesso por centro de custo, esta solicitação requer análise direta do time Financeiro.\n"
-            f"Encaminhamos o seu pedido para a fila do Financeiro, que retornará em breve."
+            f"Encaminhamos o seu pedido para o time Financeiro, que fará a análise e retornará para você por e-mail."
         )
     else:
         msg = (
             f"Olá, {first_name}!\n"
             f"Não foi possível localizar um comprovante único correspondente de forma automática na base.\n"
-            f"Encaminhamos sua solicitação ao time Financeiro para verificação e retorno."
+            f"Encaminhamos sua solicitação ao time Financeiro, que fará a verificação e retornará para você por e-mail."
         )
     return _enforce_max_5_lines(msg)

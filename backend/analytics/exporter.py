@@ -23,6 +23,41 @@ from backend.normalization.sanitization import scrub_sensitive_financial_text
 
 DEMO_SHEET_TITLE = "Registro de Pagamento — OTTO AI"
 
+_PT_LABELS = {
+    "enviar": "Enviar",
+    "pedir_informacao": "Pedir Informação",
+    "escalar": "Escalar",
+    "conversa": "Atendimento",
+    "concluido": "Concluído",
+    "aguardando_informacao": "Aguardando Informação",
+    "aguardando_aprovacao": "Aguardando Aprovação",
+    "escalado": "Escalado",
+    "aprovado": "Aprovado",
+    "rejeitado": "Rejeitado",
+    "orientacao_ia": "Atendimento Concluído",
+    "csv": "Planilha",
+    "slack": "Slack",
+    "email": "E-mail",
+    "email_rfc822": "E-mail",
+    "web_chat": "Chat Web",
+    "web_login": "Login Web",
+    "web_admin": "Painel Financeiro",
+    "lote_historico": "Processamento em Lote",
+    "autorizado": "Autorizado",
+    "autorizado_acesso_total": "Acesso Total Autorizado",
+    "bloqueado_ou_pendente": "Bloqueado ou Pendente",
+    "escopo_autenticado": "Escopo Autenticado",
+}
+
+
+def _humanize_code(val: Optional[str]) -> str:
+    if not val:
+        return ""
+    k = val.strip().lower()
+    if k in _PT_LABELS:
+        return _PT_LABELS[k]
+    return val.replace("_", " ").title()
+
 
 def build_report_rows(
     db: Session,
@@ -54,14 +89,14 @@ def build_report_rows(
             [
                 r.id_pedido,
                 r.protocolo_atendimento,
-                r.canal,
+                _humanize_code(r.canal),
                 r.data_solicitacao or "",
                 r.solicitante_nome,
                 r.solicitante_area,
                 r.fornecedor_identificado or "",
                 r.centro_custo_identificado or "",
-                r.decisao_ia,
-                r.status_operacional,
+                _humanize_code(r.decisao_ia),
+                _humanize_code(r.status_operacional),
                 (r.protocolo_pagamento or "")[:60],
                 scrub_sensitive_financial_text(r.justificativa or ""),
             ]
@@ -122,11 +157,11 @@ def build_report_rows(
                 e.id_pedido or "",
                 e.solicitante,
                 e.ator_responsavel,
-                e.canal_entrada,
-                e.decisao_ia_original or "",
-                e.decisao_humana or "-",
-                e.autorizacao_status,
-                e.resultado_final,
+                _humanize_code(e.canal_entrada),
+                _humanize_code(e.decisao_ia_original),
+                _humanize_code(e.decisao_humana) if e.decisao_humana else "-",
+                _humanize_code(e.autorizacao_status),
+                _humanize_code(e.resultado_final),
                 scrub_sensitive_financial_text(e.justificativa or ""),
             ]
             for e in evs
@@ -146,12 +181,12 @@ def build_report_rows(
                 ["Macro F1-Score", f"{mdv['macro_f1']*100:.2f}%", f"{mhd['macro_f1']*100:.2f}%", f"{m200['macro_f1']*100:.2f}%"],
                 ["Falsos Envios (Segurança)", mdv["false_sends"], mhd["false_sends"], m200["false_sends"]],
                 ["Erros de Autorização", 0, 0, m200.get("authorization_errors", 0)],
-                ["Precisão — enviar", f"{mdv['per_class']['enviar']['precision']*100:.2f}%", f"{mhd['per_class']['enviar']['precision']*100:.2f}%", f"{m200['per_class']['enviar']['precision']*100:.2f}%"],
-                ["Recall — enviar", f"{mdv['per_class']['enviar']['recall']*100:.2f}%", f"{mhd['per_class']['enviar']['recall']*100:.2f}%", f"{m200['per_class']['enviar']['recall']*100:.2f}%"],
-                ["Precisão — pedir_informacao", f"{mdv['per_class']['pedir_informacao']['precision']*100:.2f}%", f"{mhd['per_class']['pedir_informacao']['precision']*100:.2f}%", f"{m200['per_class']['pedir_informacao']['precision']*100:.2f}%"],
-                ["Recall — pedir_informacao", f"{mdv['per_class']['pedir_informacao']['recall']*100:.2f}%", f"{mhd['per_class']['pedir_informacao']['recall']*100:.2f}%", f"{m200['per_class']['pedir_informacao']['recall']*100:.2f}%"],
-                ["Precisão — escalar", f"{mdv['per_class']['escalar']['precision']*100:.2f}%", f"{mhd['per_class']['escalar']['precision']*100:.2f}%", f"{m200['per_class']['escalar']['precision']*100:.2f}%"],
-                ["Recall — escalar", f"{mdv['per_class']['escalar']['recall']*100:.2f}%", f"{mhd['per_class']['escalar']['recall']*100:.2f}%", f"{m200['per_class']['escalar']['recall']*100:.2f}%"],
+                ["Precisão — Enviar", f"{mdv['per_class']['enviar']['precision']*100:.2f}%", f"{mhd['per_class']['enviar']['precision']*100:.2f}%", f"{m200['per_class']['enviar']['precision']*100:.2f}%"],
+                ["Recall — Enviar", f"{mdv['per_class']['enviar']['recall']*100:.2f}%", f"{mhd['per_class']['enviar']['recall']*100:.2f}%", f"{m200['per_class']['enviar']['recall']*100:.2f}%"],
+                ["Precisão — Pedir Informação", f"{mdv['per_class']['pedir_informacao']['precision']*100:.2f}%", f"{mhd['per_class']['pedir_informacao']['precision']*100:.2f}%", f"{m200['per_class']['pedir_informacao']['precision']*100:.2f}%"],
+                ["Recall — Pedir Informação", f"{mdv['per_class']['pedir_informacao']['recall']*100:.2f}%", f"{mhd['per_class']['pedir_informacao']['recall']*100:.2f}%", f"{m200['per_class']['pedir_informacao']['recall']*100:.2f}%"],
+                ["Precisão — Escalar", f"{mdv['per_class']['escalar']['precision']*100:.2f}%", f"{mhd['per_class']['escalar']['precision']*100:.2f}%", f"{m200['per_class']['escalar']['precision']*100:.2f}%"],
+                ["Recall — Escalar", f"{mdv['per_class']['escalar']['recall']*100:.2f}%", f"{mhd['per_class']['escalar']['recall']*100:.2f}%", f"{m200['per_class']['escalar']['recall']*100:.2f}%"],
             ]
         else:
             rows = []
@@ -164,7 +199,12 @@ def build_report_rows(
             [item["item"], item["status"], f"R$ {item['custo_efetivo_brl']:.2f}", item["observacao"]]
             for item in cr["separacao_categorias_custo"]
         ]
-        rows.append(["Registro de Referência", "Não utilizado", "R$ 0.00", cr["registro_referencia_obrigatorio"]])
+        rows.append([
+            "Total Mensal Estimado",
+            "Operação Completa (IA + Nuvem)",
+            f"R$ {cr['execucao_motor_otto_ai']['custo_operacional_mensal_total_brl']:.2f}",
+            cr["registro_referencia_obrigatorio"],
+        ])
         return "Relatório de Ferramentas e Custos de IA — OTTO AI", headers, rows
 
     raise ValueError(f"Tipo de relatório inválido: {report_type}")

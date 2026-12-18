@@ -36,6 +36,7 @@ class RequesterRef:
     area: str
     id_slack: Optional[str]
     is_demo_only: bool = False
+    full_access: bool = False
 
 
 class ReferenceCatalog:

@@ -19,6 +19,7 @@ data/*.sqlite3
 data/*.parquet
 data/exports/
 data/uploads/
+data/ticket_attachments/
 !data/.gitkeep
 *.db
 *.db-shm

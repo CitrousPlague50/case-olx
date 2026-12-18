@@ -123,8 +123,33 @@ class Settings:
             if e.strip()
         ]
     )
-    email_imap_host: str = field(default_factory=lambda: os.getenv("OTTO_EMAIL_IMAP_HOST", "").strip())
-    email_imap_folder: str = field(default_factory=lambda: os.getenv("OTTO_EMAIL_IMAP_FOLDER", "OTTO_TESTE").strip())
+    email_imap_host: str = field(
+        default_factory=lambda: os.getenv("OTTO_EMAIL_IMAP_HOST", "imap.gmail.com").strip()
+    )
+    email_imap_port: int = field(
+        default_factory=lambda: int(os.getenv("OTTO_EMAIL_IMAP_PORT", "993"))
+    )
+    email_smtp_host: str = field(
+        default_factory=lambda: os.getenv("OTTO_EMAIL_SMTP_HOST", "smtp.gmail.com").strip()
+    )
+    email_smtp_port: int = field(
+        default_factory=lambda: int(os.getenv("OTTO_EMAIL_SMTP_PORT", "465"))
+    )
+    email_account_user: str = field(
+        default_factory=lambda: os.getenv("OTTO_EMAIL_ACCOUNT_USER", "gabriel.fregolente@kolab.com.br").strip()
+    )
+    email_app_password: str = field(
+        default_factory=lambda: os.getenv("OTTO_EMAIL_APP_PASSWORD", "").strip().replace(" ", "")
+    )
+    email_target_plus_alias: str = field(
+        default_factory=lambda: os.getenv(
+            "OTTO_EMAIL_TARGET_PLUS_ALIAS", "gabriel.fregolente+1@kolab.com.br"
+        ).strip().lower()
+    )
+    email_poll_interval_seconds: int = field(
+        default_factory=lambda: int(os.getenv("OTTO_EMAIL_POLL_INTERVAL_SECONDS", "10"))
+    )
+    email_imap_folder: str = field(default_factory=lambda: os.getenv("OTTO_EMAIL_IMAP_FOLDER", "INBOX").strip())
 
     # Slack Opcional
     slack_enabled: bool = field(

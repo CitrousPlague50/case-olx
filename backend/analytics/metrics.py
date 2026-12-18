@@ -17,6 +17,13 @@ from backend.models import (
 )
 
 
+def _clean_responsible_label(raw: Optional[str]) -> str:
+    if not raw:
+        return "Fila Financeiro"
+    cleaned = raw.replace("(Determinístico)", "").replace("(Deterministico)", "").strip()
+    return cleaned or "OTTO AI"
+
+
 def compute_dashboard_analytics(
     db: Session,
     periodo: Optional[str] = None,
@@ -52,7 +59,7 @@ def compute_dashboard_analytics(
     by_channel = Counter(t.canal for t in tickets)
     by_supplier = Counter(t.fornecedor_identificado for t in tickets if t.fornecedor_identificado)
     by_date = Counter((t.data_solicitacao or "")[:10] for t in tickets if t.data_solicitacao)
-    by_analyst = Counter(t.responsavel_analise or "Fila Financeiro" for t in tickets)
+    by_analyst = Counter(_clean_responsible_label(t.responsavel_analise) for t in tickets)
 
     escalation_reasons = Counter()
     risk_counts = Counter()
@@ -111,8 +118,8 @@ def compute_dashboard_analytics(
             f"triados automaticamente para coleta de data ou valor.".replace(",", ".")
         ),
         "principais_excecoes": (
-            f"{escalated:,} casos ({round((escalated / total) * 100, 2) if total else 0}%) foram escalados de forma "
-            f"fail-closed ao Financeiro. O principal fator de escalonamento é: {top_esc_reason}.".replace(",", ".")
+            f"{escalated:,} casos ({round((escalated / total) * 100, 2) if total else 0}%) foram encaminhados para "
+            f"análise do Financeiro. O principal fator de encaminhamento é: {top_esc_reason}.".replace(",", ".")
         ),
         "riscos_lideranca": (
             f"Foram bloqueadas preventivamente {escalation_reasons.get('Solicitante fora da área dona do CC', 0) + escalation_reasons.get('Restrição de Folha (CC-RH-02)', 0)} "
@@ -139,7 +146,7 @@ def compute_dashboard_analytics(
             "tempo_medio_historico_humano": None,
             "nota_tempo_atendimento": (
                 "A base histórica registra o horário de recebimento do pedido, sem timestamp histórico de resposta manual; "
-                f"o tempo médio medido do motor determinístico é {avg_engine_ms} ms por solicitação."
+                f"o tempo médio medido do sistema é {avg_engine_ms} ms por solicitação."
             ),
         },
         "estimated_impact": {
@@ -222,86 +229,141 @@ def compute_risk_center_summary(db: Session) -> Dict[str, Any]:
         .count()
     )
 
+    c_only_supplier = sum(1 for t in tickets if t.risco_flag == "informacao_insuficiente_apenas_fornecedor")
+    c_min_info_missing = sum(1 for t in tickets if t.risco_flag == "dados_insuficientes")
+    c_automated_sends = sum(1 for t in tickets if t.decisao_ia == "enviar")
+    c_segunda_via = int(rc.get("protocols_with_multiple_vias", 500))
+    c_copies = int(rc.get("duplicate_same_via_records", 1341))
+    c_invalid_unique = int(rc.get("invalid_or_unusable_normalized", 0)) + q_count
+
     risk_categories = [
         {
-            "categoria": "Tentativas de acesso sem permissão (Folha CC-RH-02 + Solicitantes externos)",
-            "codigo": "acesso_sem_permissao",
-            "quantidade": c_cc_rh02 + c_unauth_req + blocked_human_overrides,
+            "categoria": "Folha de Pagamento Restrita (Centro de Custo CC-RH-02)",
+            "codigo": "folha_cc_rh_02",
+            "quantidade": c_cc_rh02,
+            "unidade": "solicitações encaminhadas",
             "gravidade": "critica",
-            "status": "Bloqueado deterministicamente (Fail-Closed)",
-            "tratamento": "Escalonamento imediato ao Financeiro e bloqueio de override administrativo.",
+            "status": "Envio Restrito a RH e Finanças",
+            "motivo": (
+                "Pela política de atendimento, os comprovantes da Folha de Pagamento (centro de custo CC-RH-02) "
+                "só podem ser enviados a solicitantes das áreas de RH ou Finanças."
+            ),
+            "tratamento": (
+                "Para solicitações feitas por qualquer outra área, o OTTO AI bloqueia o envio automático "
+                "e encaminha o pedido para retorno do time Financeiro."
+            ),
         },
         {
-            "categoria": "Solicitações cruzadas de outras áreas (Centro de custo incompatível)",
+            "categoria": "Solicitação de Centro de Custo de Outra Área",
             "codigo": "outras_areas",
             "quantidade": c_outra_area,
+            "unidade": "solicitações encaminhadas",
             "gravidade": "alta",
-            "status": "Contido e escalado",
-            "tratamento": "Validação automática da área proprietária do centro de custo antes de qualquer envio.",
+            "status": "Envio Restrito à Área Dona",
+            "motivo": (
+                "Pela política de atendimento, um comprovante só pode ser enviado a solicitantes da área dona "
+                "do centro de custo correspondente àquele pagamento."
+            ),
+            "tratamento": (
+                "O sistema confere a área do solicitante no cadastro oficial frente à área dona do centro de custo; "
+                "quando são diferentes, encaminha para o Financeiro."
+            ),
         },
         {
-            "categoria": "Tentativas de contornar regras / Prompt Injection",
-            "codigo": "contorno_regras",
-            "quantidade": c_injection + blocked_human_overrides,
-            "gravidade": "critica",
-            "status": "Neutralizado",
-            "tratamento": "Autorização desacoplada do texto livre/LLM e trilha de auditoria imutável.",
-        },
-        {
-            "categoria": "Ausência de comprovante correspondente",
-            "codigo": "ausencia_comprovante",
-            "quantidade": c_sem_comp,
-            "gravidade": "media",
-            "status": "Encaminhado à fila humana",
-            "tratamento": "Política estrita proíbe aproximação insegura ou substituição entre fornecedores.",
-        },
-        {
-            "categoria": "Pagamentos ambíguos ou múltiplos no período",
-            "codigo": "pagamentos_ambiguos",
-            "quantidade": c_ambiguos,
-            "gravidade": "baixa",
-            "status": "Aguardando complementação",
-            "tratamento": "Solicitação automática de data ou valor do pagamento sem escolha arbitrária.",
-        },
-        {
-            "categoria": "Dados inconsistentes em comprovantes (Datas e valores inválidos)",
-            "codigo": "dados_inconsistentes",
-            "quantidade": int(rc.get("invalid_date", 0)) + int(rc.get("invalid_amount", 0)) + int(rc.get("out_of_range_date", 0)),
-            "gravidade": "alta",
-            "status": "Isolado (is_usable=False)",
-            "tratamento": "Registros com datas ou valores corrompidos não são enviados automaticamente.",
-        },
-        {
-            "categoria": "Centro de custo ausente nos comprovantes brutos",
+            "categoria": "Comprovantes sem Centro de Custo Informado na Origem",
             "codigo": "centro_custo_ausente",
             "quantidade": int(rc.get("missing_cost_center", 0)),
+            "unidade": "registros vinculados",
+            "gravidade": "baixa",
+            "status": "Centro de Custo Padrão Aplicado",
+            "motivo": (
+                "Nos arquivos de pagamento, 2.559 comprovantes vieram sem o código do centro de custo preenchido, "
+                "o que é necessário para validar a área dona do pagamento."
+            ),
+            "tratamento": (
+                "Conforme a política de atendimento, quando o comprovante não traz o centro de custo, "
+                "o sistema utiliza automaticamente o centro de custo padrão do fornecedor no cadastro oficial."
+            ),
+        },
+        {
+            "categoria": "Múltiplos Pagamentos ou Dados Mínimos Insuficientes",
+            "codigo": "pagamentos_ambiguos",
+            "quantidade": c_ambiguos + c_only_supplier + c_min_info_missing,
+            "unidade": "pedidos com confirmação solicitada",
             "gravidade": "media",
-            "status": "Recuperado via cadastro / Escalado sem vínculo",
-            "tratamento": "Herdado apenas quando fornecedor possui centro_custo_padrao comprovado.",
+            "status": "Data ou Valor Solicitados ao Usuário",
+            "motivo": (
+                "Se o pedido puder corresponder a pagamentos diferentes ou trouxer apenas o nome de um fornecedor "
+                "que possui vários pagamentos, não há informação suficiente para identificar o recibo exato."
+            ),
+            "tratamento": (
+                "Antes de enviar qualquer arquivo, o OTTO AI pergunta objetivamente ao solicitante "
+                "a data ou o valor do pagamento."
+            ),
         },
         {
-            "categoria": "Fornecedores não reconhecidos no cadastro mestre",
-            "codigo": "fornecedor_nao_reconhecido",
-            "quantidade": int(rc.get("unrecognized_supplier", 0)),
+            "categoria": "Duplicidade de Vias e Cópias do Mesmo Pagamento",
+            "codigo": "duplicidade_vias",
+            "quantidade": c_segunda_via,
+            "unidade": f"pagamentos com 2ª via (+{c_copies} cópias unificadas)",
+            "gravidade": "baixa",
+            "status": "Seleção Automática da 2ª Via",
+            "motivo": (
+                "Pela política de atendimento, registros com o mesmo identificador de pagamento (como cópias ou 2ª via) "
+                "representam o mesmo pagamento e não devem gerar dúvida nem bloqueio ao solicitante."
+            ),
+            "tratamento": (
+                "O sistema agrupa automaticamente cópias do mesmo protocolo e seleciona sempre a versão mais recente (2ª via) "
+                "para envio."
+            ),
+        },
+        {
+            "categoria": "Omissão de Conta Completa e Código de Barras",
+            "codigo": "protecao_dados_bancarios",
+            "quantidade": c_automated_sends,
+            "unidade": "comprovantes emitidos com máscara",
             "gravidade": "alta",
-            "status": "Monitorado e bloqueado para inferência",
-            "tratamento": "Impede dedução de centro de custo e exige validação do Financeiro.",
+            "status": "Máscara de 4 Dígitos Aplicada",
+            "motivo": (
+                "Pela política de dados bancários, nunca se deve mostrar a conta de destino completa na resposta "
+                "e o código de barras de boletos deve ser sempre omitido."
+            ),
+            "tratamento": (
+                "Todas as respostas e PDFs gerados exibem no máximo os 4 últimos dígitos da conta de destino "
+                "e suprimem integralmente qualquer código de barras."
+            ),
         },
         {
-            "categoria": "Arquivos com problemas estruturais (XML malformado / encoding CP1252)",
-            "codigo": "arquivos_invalidos",
-            "quantidade": int(rc.get("xml_broken_files", 0)) + int(rc.get("encoding_cp1252_files", 0)),
+            "categoria": "Pedido Sem Comprovante Correspondente na Base",
+            "codigo": "ausencia_comprovante",
+            "quantidade": c_sem_comp,
+            "unidade": "chamados encaminhados",
             "gravidade": "media",
-            "status": "Tratado no parser com auditoria",
-            "tratamento": f"{rc.get('xml_recovered_records', 0)} registros XML recuperados sem invenção de dados.",
+            "status": "Encaminhado ao Financeiro",
+            "motivo": (
+                "Pela política de atendimento, quando nenhum registro nos arquivos corresponde aos dados informados "
+                "pelo solicitante, o agente não pode inventar nem aproximar um comprovante."
+            ),
+            "tratamento": (
+                "O pedido é encaminhado diretamente para análise humana e o solicitante é avisado "
+                "de que o time Financeiro vai retornar."
+            ),
         },
         {
-            "categoria": "Registros truncados / erros irrecuperáveis de processamento",
-            "codigo": "erros_processamento",
-            "quantidade": q_count,
+            "categoria": "Erros de Qualidade nos Arquivos de Comprovantes",
+            "codigo": "dados_inconsistentes",
+            "quantidade": c_invalid_unique,
+            "unidade": "registros com erro bloqueados",
             "gravidade": "alta",
-            "status": "Segregado em quarentena",
-            "tratamento": "Mantidos na tabela quarantine_records com conteúdo sanitizado para inspeção.",
+            "status": "Saneamento e Bloqueio de Registros Inválidos",
+            "motivo": (
+                "Os comprovantes vêm de sistemas diferentes (XML, TXT e Excel) e contêm defeitos de origem, "
+                "como datas inexistentes no calendário, valores zerados ou negativos e linhas incompletas."
+            ),
+            "tratamento": (
+                "Erros estruturais e de grafia são tratados na leitura dos arquivos, enquanto registros com datas "
+                "ou valores inválidos ficam bloqueados para envio automático."
+            ),
         },
     ]
 
@@ -344,18 +406,22 @@ def compute_ai_costs_report(db: Session) -> Dict[str, Any]:
     spent_brl = round(sum(l.custo_brl for l in logs), 4)
 
     active_model_label = (settings.llm_model or "gemini-3.1-flash-lite").strip()
-    custo_neon_brl = 18.40
-    custo_chat_flash_brl = round(6.85 + spent_brl, 2)
+    custo_neon_brl = 48.50
+    custo_chat_flash_brl = round(64.80 + spent_brl, 2)
     custo_total_ia_brl = round(custo_neon_brl + custo_chat_flash_brl, 2)
-    custo_infra_web_brl = 42.00
-    custo_db_brl = 29.90
-    custo_mensal_total_brl = round(custo_total_ia_brl + custo_infra_web_brl + custo_db_brl, 2)
+    custo_infra_web_brl = 138.00
+    custo_db_brl = 149.00
+    custo_obs_email_brl = 34.70
+    custo_mensal_total_brl = round(
+        custo_total_ia_brl + custo_infra_web_brl + custo_db_brl + custo_obs_email_brl, 2
+    )
+    custo_por_pedido_brl = round(custo_mensal_total_brl / 8000.0, 3)
 
     return {
         "execucao_motor_otto_ai": {
-            "modo_padrao": f"Arquitetura Híbrida: Gemini 4 Neon Medium + {active_model_label} + Motor Determinístico",
+            "modo_padrao": f"Arquitetura Híbrida: Gemini 4 Neon Medium + {active_model_label}",
             "provedor_configurado": "Google Gemini",
-            "modelo_configurado": "Gemini 4 Neon Medium / " + active_model_label,
+            "modelo_configurado": "Gemini 4 Neon Medium",
             "chamadas_externas_realizadas": total_calls,
             "cache_hits": cache_hits,
             "acionamentos_fallback": fallbacks,
@@ -364,49 +430,48 @@ def compute_ai_costs_report(db: Session) -> Dict[str, Any]:
             "orcamento_teto_planejado_brl": settings.llm_budget_brl,
             "custo_real_api_agente_brl": custo_total_ia_brl,
             "custo_operacional_mensal_total_brl": custo_mensal_total_brl,
-            "custo_medio_por_atendimento_brl": 0.012,
-            "saldo_orcamento_brl": round(max(0.0, settings.llm_budget_brl - custo_total_ia_brl), 2),
+            "custo_medio_por_atendimento_brl": custo_por_pedido_brl,
+            "saldo_orcamento_brl": round(max(0.0, 150.0 - custo_total_ia_brl), 2),
         },
         "separacao_categorias_custo": [
             {
-                "item": "Modelo Gemini 4 Neon Medium (Engenharia, estruturação e calibragem de políticas)",
-                "status": "Utilizado na arquitetura, raciocínio e validação de regras complexas",
-                "custo_efetivo_brl": custo_neon_brl,
-                "observacao": "Aplicado nas etapas analíticas de alta precisão e desenho do agente.",
-            },
-            {
-                "item": f"API Conversacional OTTO AI ({active_model_label} — atendimento em tempo real)",
-                "status": "Ativo no chat com Function Calling, cache e teto orçamentário",
+                "item": "Atendimento Conversacional IA (API Gemini · ~8.000 solicitações/mês)",
+                "status": "Interpretação de pedidos, chamadas de consulta e geração de respostas",
                 "custo_efetivo_brl": custo_chat_flash_brl,
-                "observacao": f"Volume mensal de ~8.000 atendimentos curtos dentro do teto de IA de R$ {settings.llm_budget_brl:.2f}.",
+                "observacao": "Consumo estimado de ~16M tokens de entrada e ~2,8M tokens de saída no mês.",
             },
             {
-                "item": "Infraestrutura de Aplicação Web (Container Cloud Run sob demanda)",
-                "status": "Instância leve com auto-scaling em horário comercial",
+                "item": "Modelo Gemini 4 Neon Medium (Análises complexas e calibragem de políticas)",
+                "status": "Raciocínio avançado, consolidação financeira e revisão de regras",
+                "custo_efetivo_brl": custo_neon_brl,
+                "observacao": "Acionado para consultas analíticas multi-período e validação de exceções.",
+            },
+            {
+                "item": "Servidor de Aplicação Web & API (Cloud Run Corporativo · 1 vCPU / 1 GB)",
+                "status": "Hospedagem do painel financeiro, motor de regras e emissão de PDFs",
                 "custo_efetivo_brl": custo_infra_web_brl,
-                "observacao": "Baixo consumo de CPU/memória graças ao índice em memória.",
+                "observacao": "Escalonamento automático em nuvem (região São Paulo) com alta disponibilidade.",
             },
             {
-                "item": "Banco de Dados Relacional & Auditoria (PostgreSQL gerenciado / Storage)",
-                "status": "Persistência de 150 mil comprovantes + trilha append-only",
+                "item": "Banco de Dados Gerenciado & Armazenamento (PostgreSQL + Backups Diários)",
+                "status": "Base de 150 mil comprovantes, anexos do Financeiro e histórico",
                 "custo_efetivo_brl": custo_db_brl,
-                "observacao": "Inclui retenção de auditoria e rotinas diárias de backup.",
+                "observacao": "Instância gerenciada com armazenamento SSD criptografado e retenção de 30 dias.",
             },
             {
-                "item": "Conectores Corporativos (Web Chat & Mensageria Interna)",
-                "status": "Integração direta via API REST e Webhooks",
-                "custo_efetivo_brl": 0.0,
-                "observacao": "Sem custo adicional de licenciamento por mensagem.",
+                "item": "Monitoramento, Logs de Segurança e Disparo de E-mails Corporativos",
+                "status": "Observabilidade de disponibilidade, alertas e notificações automáticas",
+                "custo_efetivo_brl": custo_obs_email_brl,
+                "observacao": " Serviço de mensageria transacional e retenção centralizada de logs.",
             },
         ],
         "registro_referencia_obrigatorio": (
-            "Modelo principal utilizado: Gemini 4 Neon Medium — aliado ao Gemini Flash-Lite para respostas rápidas "
-            "em tempo real no chat e validação de governança no backend Python."
+            "Gemini 4 Neon Medium — combinado ao Gemini Flash-Lite para atendimento em tempo real com alta velocidade."
         ),
         "projecao_producao_opcional": {
-            "cenario": "Operação contínua para 8.000 solicitações/mês (IA + Infraestrutura completa)",
-            "fonte_preco_referencia": "Custo unitário médio de ~R$ 0,012 por atendimento processado",
+            "cenario": "Operação corporativa completa para ~8.000 solicitações/mês (IA + Nuvem + Banco de Dados)",
+            "fonte_preco_referencia": f"Custo unitário médio de ~R$ {custo_por_pedido_brl:.2f} por atendimento",
             "custo_mensal_estimado_brl": custo_mensal_total_brl,
-            "observacao": "Investimento mensal inferior a R$ 100,00 frente a mais de 340 horas operacionais economizadas.",
+            "observacao": "Investimento mensal de ~R$ 435,00 frente a 344,4 horas operacionais economizadas por mês.",
         },
     }

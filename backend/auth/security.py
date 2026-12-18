@@ -114,7 +114,7 @@ def seed_demo_users_if_enabled(db: Session) -> None:
             "email": settings.demo_admin_email.lower(),
             "nome": "Gabriel Fregolente",
             "role": ROLE_FINANCE_ADMIN,
-            "department": "Tech",
+            "department": "Trainee",
             "badge_label": "Trainee",
         },
         {
@@ -165,6 +165,8 @@ def seed_demo_users_if_enabled(db: Session) -> None:
         else:
             existing.password_hash = pwd_hash
             existing.badge_label = acc["badge_label"]
+            if acc["email"] == settings.demo_admin_email.lower():
+                existing.department = "Trainee"
 
     # Registra solicitante demonstrativo separado (is_demo_only=True) para testes controlados de chat/e-mail
     # sem contaminar os 24 solicitantes oficiais nem as 7.800 predições.

@@ -1,50 +1,111 @@
 import React, { useEffect, useState } from 'react';
-import { Download, FileSpreadsheet, FileText, Lock, Search, Users } from 'lucide-react';
-import { apiDownloadBlob, apiFetch, AuthUser } from '../../lib/api';
+import {
+  CheckCircle2,
+  ClipboardCheck,
+  Download,
+  FileSpreadsheet,
+  FileText,
+  Plus,
+  Search,
+  Trash2,
+  Users,
+  XCircle,
+} from 'lucide-react';
+import { apiDownloadBlob, apiFetch, AuthUser, formatRoleLabel } from '../../lib/api';
 
 const REPORT_TYPES = [
-  { id: 'solicitacoes', title: 'Solicitações e Decisões', desc: 'Listagem filtrável das solicitações processadas com protocolo e justificativa.' },
-  { id: 'produtividade', title: 'SLA, Produtividade e Impacto', desc: 'Métricas medidas do motor vs estimativa transparente de horas economizadas.' },
-  { id: 'qualidade_dados', title: 'Qualidade dos Dados', desc: 'Defeitos medidos por origem (XML, TXT, Excel), tratamento e recuperação.' },
-  { id: 'riscos', title: 'Central de Riscos Operacionais', desc: '10 vetores de risco, severidade, contenção e bloqueios de permissão.' },
-  { id: 'auditoria', title: 'Trilha de Auditoria Append-Only', desc: 'Histórico imutável separando decisão da IA e intervenção humana.' },
-  { id: 'avaliacao', title: 'Indicadores de Precisão e Assertividade', desc: 'Acurácia, precisão, recall, F1 e controle de zero falsos envios.' },
-  { id: 'custos_ia', title: 'Ferramentas e Custos de IA', desc: 'Execução econômica, orçamento R$ 50,00 e registro formal de modelos.' },
+  { id: 'solicitacoes', title: 'Solicitações e Decisões', desc: 'Listagem completa das solicitações processadas com protocolo e parecer.' },
+  { id: 'produtividade', title: 'SLA, Produtividade e Impacto', desc: 'Indicadores operacionais de atendimento e economia mensal de horas.' },
+  { id: 'riscos', title: 'Central de Riscos Operacionais', desc: 'Indicadores de confidencialidade, titularidade por área e proteção bancária.' },
+  { id: 'auditoria', title: 'Histórico de Governança e Acessos', desc: 'Registro consolidado de atendimentos, decisões humanas e rastreabilidade.' },
+  { id: 'custos_ia', title: 'Demonstrativo de Custos Operacionais', desc: 'Custos mensais estimados de IA, hospedagem em nuvem e banco de dados.' },
 ];
 
 export const ReportsAndAuditTab: React.FC<{ user: AuthUser }> = ({ user }) => {
-  const [audit, setAudit] = useState<any>({ items: [], total: 0, event_types: [] });
-  const [auditSearch, setAuditSearch] = useState('');
-  const [auditType, setAuditType] = useState('todos');
-  const [auditPage, setAuditPage] = useState(1);
+  const [history, setHistory] = useState<any>({ items: [], total: 0, aprovados: 0, negados: 0 });
+  const [histDecision, setHistDecision] = useState('todos');
+  const [histSearch, setHistSearch] = useState('');
   const [exportErr, setExportErr] = useState<string | null>(null);
 
-  const [demoUsers, setDemoUsers] = useState<any[]>([]);
+  // Panel Users management
+  const [panelUsers, setPanelUsers] = useState<any[]>([]);
+  const [showAddUser, setShowAddUser] = useState(false);
+  const [newName, setNewName] = useState('');
+  const [newEmail, setNewEmail] = useState('');
+  const [newDept, setNewDept] = useState('Finanças');
+  const [newRole, setNewRole] = useState<'finance_admin' | 'finance_analyst'>('finance_analyst');
+  const [newPassword, setNewPassword] = useState('');
+  const [userMsg, setUserMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [savingUser, setSavingUser] = useState(false);
 
-  const loadAudit = async () => {
-    const p = new URLSearchParams({ page: String(auditPage), page_size: '20' });
-    if (auditType !== 'todos') p.set('evento_tipo', auditType);
-    if (auditSearch.trim()) p.set('search', auditSearch.trim());
-    const res = await apiFetch(`/api/audit?${p.toString()}`);
-    setAudit(res);
+  const loadDecisionsHistory = async () => {
+    const p = new URLSearchParams();
+    if (histDecision !== 'todos') p.set('decisao', histDecision);
+    if (histSearch.trim()) p.set('search', histSearch.trim());
+    const res = await apiFetch(`/api/governance/decisions-history?${p.toString()}`);
+    setHistory(res);
+  };
+
+  const loadUsers = async () => {
+    if (user.role !== 'finance_admin') return;
+    const r = await apiFetch('/api/users');
+    setPanelUsers(r.items || []);
   };
 
   useEffect(() => {
-    loadAudit().catch(() => {});
-    if (user.role === 'finance_admin') {
-      apiFetch('/api/users')
-        .then((r) => setDemoUsers(r.items || []))
-        .catch(() => {});
-    }
-  }, [auditPage, auditType]);
+    loadDecisionsHistory().catch(() => {});
+  }, [histDecision]);
+
+  useEffect(() => {
+    loadUsers().catch(() => {});
+  }, [user.role]);
 
   const handleExport = async (reportId: string, fmt: 'csv' | 'xlsx' | 'pdf') => {
     setExportErr(null);
     try {
       await apiDownloadBlob(`/api/reports/export?report_type=${reportId}&format=${fmt}`, `otto_ai_${reportId}.${fmt}`);
-      loadAudit();
     } catch (e: any) {
       setExportErr(e.message);
+    }
+  };
+
+  const handleCreateUser = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setUserMsg(null);
+    setSavingUser(true);
+    try {
+      await apiFetch('/api/users', {
+        method: 'POST',
+        body: JSON.stringify({
+          nome: newName.trim(),
+          email: newEmail.trim(),
+          department: newDept.trim() || 'Finanças',
+          role: newRole,
+          password: newPassword,
+        }),
+      });
+      setUserMsg({ type: 'ok', text: `Acesso criado para ${newName.trim()} (${newEmail.trim()}).` });
+      setNewName('');
+      setNewEmail('');
+      setNewDept('Finanças');
+      setNewPassword('');
+      setShowAddUser(false);
+      await loadUsers();
+    } catch (err: any) {
+      setUserMsg({ type: 'err', text: err.message });
+    } finally {
+      setSavingUser(false);
+    }
+  };
+
+  const handleDeleteUser = async (targetUser: any) => {
+    setUserMsg(null);
+    try {
+      const res = await apiFetch(`/api/users/${targetUser.id}`, { method: 'DELETE' });
+      setUserMsg({ type: 'ok', text: res.message || `Usuário ${targetUser.nome} removido.` });
+      await loadUsers();
+    } catch (err: any) {
+      setUserMsg({ type: 'err', text: err.message });
     }
   };
 
@@ -54,10 +115,10 @@ export const ReportsAndAuditTab: React.FC<{ user: AuthUser }> = ({ user }) => {
       <div className="bg-white p-6 rounded-2xl border border-slate-200 space-y-4">
         <div>
           <h3 className="text-sm font-extrabold text-slate-900">
-            Central de Relatórios Executivos e Exportação Sanitizada (CSV · XLSX · PDF)
+            Central de Relatórios Executivos e Exportação (CSV · XLSX · PDF)
           </h3>
           <p className="text-xs text-slate-500">
-            Todos os arquivos exportados passam por controle RBAC, auditoria e sanitização automática de contas e boletos.
+            Todos os relatórios exportados aplicam proteção automática de contas bancárias e omissão de códigos de barras.
           </p>
         </div>
 
@@ -97,42 +158,36 @@ export const ReportsAndAuditTab: React.FC<{ user: AuthUser }> = ({ user }) => {
         </div>
       </div>
 
-      {/* Append-Only Audit Trail */}
+      {/* Finance Approvals & Denials History */}
       <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
         <div className="p-5 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
           <div>
             <h3 className="text-sm font-extrabold text-slate-900 flex items-center gap-1.5">
-              <Lock className="w-4 h-4 text-otto-purple" />
-              Trilha de Auditoria Imutável (Append-Only · {(audit.total || 0).toLocaleString('pt-BR')} eventos)
+              <ClipboardCheck className="w-4 h-4 text-otto-purple" />
+              Histórico de Aprovações e Negativas do Financeiro
             </h3>
             <p className="text-xs text-slate-500">
-              Protegida por triggers de banco contra UPDATE e DELETE; preserva decisão da IA e decisão humana separadamente.
+              Registro de quem analisou, aprovou ou negou solicitações encaminhadas para revisão manual da equipe financeira.
             </p>
           </div>
 
-          <div className="flex flex-wrap gap-2 text-xs">
+          <div className="flex flex-wrap items-center gap-2 text-xs">
             <select
-              value={auditType}
-              onChange={(e) => {
-                setAuditPage(1);
-                setAuditType(e.target.value);
-              }}
-              className="border border-slate-300 rounded-lg px-2.5 py-1.5 bg-white"
+              value={histDecision}
+              onChange={(e) => setHistDecision(e.target.value)}
+              className="border border-slate-300 rounded-lg px-2.5 py-1.5 bg-white font-medium"
             >
-              <option value="todos">Todos os tipos de evento</option>
-              {(audit.event_types || []).map((t: string) => (
-                <option key={t} value={t}>
-                  {t}
-                </option>
-              ))}
+              <option value="todos">Todas as decisões ({history.total || 0})</option>
+              <option value="aprovado">Aprovados ({history.aprovados || 0})</option>
+              <option value="negado">Negados ({history.negados || 0})</option>
             </select>
             <div className="relative">
               <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2" />
               <input
-                value={auditSearch}
-                onChange={(e) => setAuditSearch(e.target.value)}
-                onKeyDown={(e) => e.key === 'Enter' && (setAuditPage(1), loadAudit())}
-                placeholder="Protocolo ou solicitante..."
+                value={histSearch}
+                onChange={(e) => setHistSearch(e.target.value)}
+                onKeyDown={(e) => e.key === 'Enter' && loadDecisionsHistory()}
+                placeholder="Buscar responsável, pedido ou área..."
                 className="pl-8 pr-3 py-1.5 border border-slate-300 rounded-lg"
               />
             </div>
@@ -143,38 +198,38 @@ export const ReportsAndAuditTab: React.FC<{ user: AuthUser }> = ({ user }) => {
           <table className="w-full text-left text-xs">
             <thead className="bg-slate-100 uppercase text-[10px] text-slate-600">
               <tr>
-                <th className="px-4 py-2.5">ID</th>
-                <th className="px-4 py-2.5">Evento / Canal</th>
-                <th className="px-4 py-2.5">Protocolo / Pedido</th>
-                <th className="px-4 py-2.5">Solicitante / Ator</th>
-                <th className="px-4 py-2.5">IA Original</th>
-                <th className="px-4 py-2.5">Humana</th>
-                <th className="px-4 py-2.5">Autorização</th>
-                <th className="px-4 py-2.5">Justificativa</th>
+                <th className="px-4 py-3">Data / Hora</th>
+                <th className="px-4 py-3">Pedido & Solicitante</th>
+                <th className="px-4 py-3">Fornecedor / Centro de Custo</th>
+                <th className="px-4 py-3">Decisão</th>
+                <th className="px-4 py-3">Responsável</th>
+                <th className="px-4 py-3">Justificativa Registrada</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
-              {(audit.items || []).map((e: any) => (
-                <tr key={e.id} className="hover:bg-slate-50">
-                  <td className="px-4 py-2.5 font-mono text-[11px]">{e.id}</td>
-                  <td className="px-4 py-2.5">
-                    <div className="font-bold text-slate-800">{e.evento_tipo}</div>
-                    <div className="text-[10px] text-slate-400">{e.canal_entrada}</div>
+              {(history.items || []).map((item: any) => (
+                <tr key={item.id} className="hover:bg-slate-50">
+                  <td className="px-4 py-3 whitespace-nowrap text-[11px] text-slate-500">{item.data_hora}</td>
+                  <td className="px-4 py-3">
+                    <div className="font-bold text-slate-900">{item.solicitante}</div>
+                    <div className="text-[11px] text-slate-500">
+                      {item.id_pedido} · Área: {item.area_solicitante}
+                    </div>
                   </td>
-                  <td className="px-4 py-2.5 font-mono text-[11px]">
-                    {e.protocolo_atendimento}
-                    {e.id_pedido ? ` (${e.id_pedido})` : ''}
+                  <td className="px-4 py-3 font-medium text-slate-800">{item.fornecedor}</td>
+                  <td className="px-4 py-3 whitespace-nowrap">
+                    {item.decisao === 'aprovado' ? (
+                      <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                        <CheckCircle2 className="w-3 h-3" /> Aprovado
+                      </span>
+                    ) : (
+                      <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-red-50 text-red-700 border border-red-200">
+                        <XCircle className="w-3 h-3" /> Negado
+                      </span>
+                    )}
                   </td>
-                  <td className="px-4 py-2.5">
-                    <div className="font-medium text-slate-800">{e.solicitante}</div>
-                    <div className="text-[10px] text-slate-400">{e.ator_responsavel}</div>
-                  </td>
-                  <td className="px-4 py-2.5 font-semibold text-otto-purple">{e.decisao_ia_original || '—'}</td>
-                  <td className="px-4 py-2.5 font-semibold text-emerald-700">{e.decisao_humana || '—'}</td>
-                  <td className="px-4 py-2.5 text-[11px] font-bold">{e.autorizacao_status}</td>
-                  <td className="px-4 py-2.5 text-slate-600 max-w-xs truncate" title={e.justificativa}>
-                    {e.justificativa}
-                  </td>
+                  <td className="px-4 py-3 font-semibold text-otto-purple whitespace-nowrap">{item.responsavel}</td>
+                  <td className="px-4 py-3 text-slate-600 leading-relaxed max-w-md">{item.justificativa}</td>
                 </tr>
               ))}
             </tbody>
@@ -182,22 +237,150 @@ export const ReportsAndAuditTab: React.FC<{ user: AuthUser }> = ({ user }) => {
         </div>
       </div>
 
-      {/* Demo Users List (Finance Admin only) */}
-      {user.role === 'finance_admin' && demoUsers.length > 0 && (
-        <div className="bg-white p-5 rounded-2xl border border-slate-200 space-y-3">
-          <h4 className="text-xs font-extrabold uppercase text-slate-700 flex items-center gap-1.5">
-            <Users className="w-4 h-4 text-otto-purple" /> Usuários e Perfis Cadastrados (RBAC Ativo)
-          </h4>
-          <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-2.5 text-xs">
-            {demoUsers.map((u) => (
-              <div key={u.id} className="p-3 rounded-xl bg-slate-50 border border-slate-200">
-                <div className="font-bold text-slate-900">{u.nome}</div>
-                <div className="text-slate-500 text-[11px]">{u.email}</div>
-                <div className="mt-1 text-[10px] font-semibold text-otto-purple">
-                  {u.role} · Área: {u.department} · {u.badge_label}
-                </div>
+      {/* Panel Users Management (Finance Admin) */}
+      {user.role === 'finance_admin' && (
+        <div className="bg-white p-6 rounded-2xl border border-slate-200 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h4 className="text-sm font-extrabold text-slate-900 flex items-center gap-1.5">
+                <Users className="w-4 h-4 text-otto-purple" />
+                Usuários e Perfis Cadastrados no Painel Financeiro
+              </h4>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Gerencie os colaboradores autorizados a acessar este painel administrativo e financeiro.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setUserMsg(null);
+                setShowAddUser((prev) => !prev);
+              }}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-otto-purple hover:bg-otto-purpleDark text-white text-xs font-bold shadow-xs transition"
+            >
+              <Plus className="w-4 h-4" />
+              {showAddUser ? 'Fechar Cadastro' : 'Adicionar Usuário'}
+            </button>
+          </div>
+
+          {userMsg && (
+            <div
+              className={`p-3 rounded-xl text-xs border ${
+                userMsg.type === 'ok'
+                  ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                  : 'bg-red-50 border-red-200 text-red-700'
+              }`}
+            >
+              {userMsg.text}
+            </div>
+          )}
+
+          {showAddUser && (
+            <form
+              onSubmit={handleCreateUser}
+              className="p-4 rounded-2xl bg-slate-50 border border-slate-200 grid sm:grid-cols-2 lg:grid-cols-5 gap-3 items-end text-xs"
+            >
+              <div>
+                <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">Nome Completo</label>
+                <input
+                  type="text"
+                  required
+                  minLength={2}
+                  value={newName}
+                  onChange={(e) => setNewName(e.target.value)}
+                  placeholder="Ex: Mariana Ribeiro"
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white"
+                />
               </div>
-            ))}
+              <div>
+                <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">E-mail Corporativo</label>
+                <input
+                  type="email"
+                  required
+                  value={newEmail}
+                  onChange={(e) => setNewEmail(e.target.value)}
+                  placeholder="mariana.ribeiro@olx.com"
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white"
+                />
+              </div>
+              <div>
+                <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">Perfil no Painel</label>
+                <select
+                  value={newRole}
+                  onChange={(e) => setNewRole(e.target.value as 'finance_admin' | 'finance_analyst')}
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white"
+                >
+                  <option value="finance_analyst">Analista Financeiro</option>
+                  <option value="finance_admin">Administrador Financeiro</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">Área / Departamento</label>
+                <input
+                  type="text"
+                  required
+                  value={newDept}
+                  onChange={(e) => setNewDept(e.target.value)}
+                  placeholder="Finanças"
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white"
+                />
+              </div>
+              <div className="flex gap-2 items-end">
+                <div className="flex-1">
+                  <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">Senha (mín. 6)</label>
+                  <input
+                    type="password"
+                    required
+                    minLength={6}
+                    value={newPassword}
+                    onChange={(e) => setNewPassword(e.target.value)}
+                    placeholder="••••••"
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  disabled={savingUser}
+                  className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white font-bold shrink-0"
+                >
+                  Salvar
+                </button>
+              </div>
+            </form>
+          )}
+
+          <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3 text-xs">
+            {panelUsers.map((u) => {
+              const isSelf = u.id === user.id;
+              return (
+                <div
+                  key={u.id}
+                  className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 flex items-start justify-between gap-2"
+                >
+                  <div className="min-w-0">
+                    <div className="font-bold text-slate-900 truncate">{u.nome}</div>
+                    <div className="text-slate-500 text-[11px] truncate">{u.email}</div>
+                    <div className="mt-1.5 inline-block text-[10px] font-semibold px-2 py-0.5 rounded-full bg-white border border-slate-200 text-otto-purple">
+                      {formatRoleLabel(u.role)} · Área: {u.department}
+                    </div>
+                  </div>
+                  {isSelf ? (
+                    <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-otto-purpleLight text-otto-purple shrink-0">
+                      Você
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteUser(u)}
+                      title={`Excluir acesso de ${u.nome}`}
+                      className="p-1.5 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 transition shrink-0"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  )}
+                </div>
+              );
+            })}
           </div>
         </div>
       )}

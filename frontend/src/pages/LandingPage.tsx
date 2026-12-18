@@ -20,7 +20,7 @@ interface LandingProps {
   onOpenSlack: () => void;
 }
 
-export const LandingPage: React.FC<LandingProps> = ({ health, onOpenSlack }) => {
+export const LandingPage: React.FC<LandingProps> = ({ onOpenSlack }) => {
   const steps = [
     { step: '01', title: 'Solicitação', desc: 'Colaborador solicita comprovante via Chat, E-mail ou Slack.' },
     { step: '02', title: 'Interpretação', desc: 'Extração estruturada de fornecedor, data, valor e protocolo.' },
@@ -124,8 +124,7 @@ export const LandingPage: React.FC<LandingProps> = ({ health, onOpenSlack }) => 
                   </div>
                 </div>
 
-                <div className="pt-1 flex items-center justify-between text-[11px] text-slate-500">
-                  <span>Base ativa: {(health?.counts?.payment_records ?? 149941).toLocaleString('pt-BR')} registros</span>
+                <div className="pt-1 flex items-center justify-end text-[11px] text-slate-500">
                   <Link to="/chat" className="text-otto-purple font-bold hover:underline">
                     Abrir Chat →
                   </Link>

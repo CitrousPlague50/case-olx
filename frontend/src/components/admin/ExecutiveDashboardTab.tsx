@@ -209,7 +209,7 @@ export const ExecutiveDashboardTab: React.FC = () => {
             <Clock className="w-3.5 h-3.5" /> Latência Motor
           </span>
           <div className="text-2xl font-extrabold text-slate-900 mt-1">{k.tempo_medio_motor_ms} ms</div>
-          <span className="text-[11px] text-slate-400">Resolução: {k.taxa_resolucao_operacional_pct}%</span>
+          <span className="text-[11px] text-slate-400">Tempo médio de validação</span>
         </div>
 
         <div className="bg-otto-purpleLight/70 p-4 rounded-2xl border border-otto-purple/25">

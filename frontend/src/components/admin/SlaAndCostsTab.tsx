@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { CheckCircle2, Clock, Coins, Gauge, Sparkles, TrendingUp, Users } from 'lucide-react';
-import { apiFetch } from '../../lib/api';
+import { apiFetch, formatCurrencyBRL } from '../../lib/api';
 
 export const SlaAndCostsTab: React.FC = () => {
   const [dash, setDash] = useState<any>(null);
@@ -39,24 +39,28 @@ export const SlaAndCostsTab: React.FC = () => {
           </div>
           <div className="grid grid-cols-2 gap-3 text-xs">
             <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200">
-              <span className="text-slate-500 block">Tempo de Validação no Motor</span>
+              <span className="text-slate-500 block">Tempo de Validação no Sistema</span>
               <strong className="text-xl text-slate-900">{k.tempo_medio_motor_ms} ms</strong>
+              <span className="text-[11px] text-slate-400 block mt-0.5">Busca e checagem instantânea por pedido</span>
             </div>
             <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200">
               <span className="text-slate-500 block">Taxa de Envio Automático</span>
               <strong className="text-xl text-emerald-700">{k.taxa_automacao_envio_pct}%</strong>
+              <span className="text-[11px] text-slate-400 block mt-0.5">Comprovantes entregues sem fila manual</span>
             </div>
             <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200">
-              <span className="text-slate-500 block">Triagem Automática de Dados</span>
+              <span className="text-slate-500 block">Dados Solicitados Automaticamente</span>
               <strong className="text-xl text-amber-700">
                 {k.solicitacoes_aguardando_informacao.toLocaleString('pt-BR')}
               </strong>
+              <span className="text-[11px] text-slate-400 block mt-0.5">Pedidos em que o OTTO pediu data ou valor</span>
             </div>
             <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200">
-              <span className="text-slate-500 block">Fila Especializada (Exceções)</span>
+              <span className="text-slate-500 block">Encaminhados ao Time Financeiro</span>
               <strong className="text-xl text-otto-purple">
                 {k.solicitacoes_escaladas.toLocaleString('pt-BR')}
               </strong>
+              <span className="text-[11px] text-slate-400 block mt-0.5">Sem permissão de área ou sem comprovante</span>
             </div>
           </div>
 
@@ -94,7 +98,7 @@ export const SlaAndCostsTab: React.FC = () => {
                 {imp.horas_potencialmente_economizadas.toLocaleString('pt-BR')} horas / mês
               </div>
               <span className="text-xs text-slate-600 mt-1 block">
-                Equivalente a <strong>~{(imp.equivalente_ftes_liberados ?? 2.0).toLocaleString('pt-BR')} analistas (FTEs)</strong>{' '}
+                Equivalente a <strong>~{(imp.equivalente_ftes_liberados ?? 2.0).toLocaleString('pt-BR')} analistas dedicados</strong>{' '}
                 liberados de buscas manuais repetitivas
               </span>
             </div>
@@ -156,11 +160,10 @@ export const SlaAndCostsTab: React.FC = () => {
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-xs font-bold px-3 py-1 rounded-full bg-otto-purpleLight text-otto-purple border border-otto-purple/25">
-              Custo IA: R$ {Number(execCosts.custo_real_api_agente_brl || 0).toFixed(2)} / Orçamento IA: R${' '}
-              {Number(execCosts.orcamento_teto_planejado_brl || 50).toFixed(2)}
+              Custo Mensal Total: {formatCurrencyBRL(Number(execCosts.custo_operacional_mensal_total_brl || 435))}
             </span>
             <span className="text-xs font-bold px-3 py-1 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200">
-              Total Mensal (IA + Infra): R$ {Number(execCosts.custo_operacional_mensal_total_brl || 97.15).toFixed(2)} (~R$ 0,012 / pedido)
+              Custo Médio: ~{formatCurrencyBRL(Number(execCosts.custo_medio_por_atendimento_brl || 0.05))} / pedido
             </span>
           </div>
         </div>
@@ -181,7 +184,7 @@ export const SlaAndCostsTab: React.FC = () => {
                   <td className="px-4 py-2.5 font-semibold text-slate-900">{row.item}</td>
                   <td className="px-4 py-2.5 text-slate-700">{row.status}</td>
                   <td className="px-4 py-2.5 text-right font-bold text-emerald-700 whitespace-nowrap">
-                    R$ {Number(row.custo_efetivo_brl || 0).toFixed(2)}
+                    {formatCurrencyBRL(Number(row.custo_efetivo_brl || 0))}
                   </td>
                   <td className="px-4 py-2.5 text-slate-500">{row.observacao}</td>
                 </tr>
